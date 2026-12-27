@@ -442,6 +442,7 @@ def _note_lease_inside(
         equals_debt_line=any(v == fl for v in claim_vals.values()),
         debt_and_lease_total=any(dp.DEBT_AND_LEASE_TOTAL.match(t) for t in facts),
         company_extensible_list=dp.company_extensible_list_in_flags(resolver_flags),
+        debt_total=dp.debt_total_in_flags(resolver_flags),
     )
 
 

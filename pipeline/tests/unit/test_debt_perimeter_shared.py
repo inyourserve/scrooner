@@ -114,7 +114,10 @@ def test_proof_reads_the_company_location_list_from_the_resolver_row():
     lease = {"FinanceLeaseLiability": 5}
     p = _run(PARTS, 43, FACE, lease, {END: dp.flag("company_extensible_list")})
     assert p.verdict == PROVEN
-    assert p.checks["perimeter"]["resolved_by"] == "note_lease_inside:company_extensible_list"
+    assert (
+        p.checks["perimeter"]["resolved_by"]
+        == "note_lease_inside:company_extensible_list"
+    )
     assert (
         dp.note_lease_inside(
             extensible_list=None,
@@ -123,4 +126,22 @@ def test_proof_reads_the_company_location_list_from_the_resolver_row():
             company_extensible_list=True,
         )
         == "company_extensible_list"
+    )
+
+
+def test_the_filers_debt_total_holding_the_lease_beats_a_non_debt_calc_parent():
+    evidence = dict(
+        extensible_list=None,
+        calc_parents={"LongTermDebt"},
+        debt_lines={"LongTermDebtNoncurrent"},
+    )
+    assert dp.note_lease_inside(**evidence) is None
+    assert dp.note_lease_inside(**evidence, debt_total=True) == "debt_total"
+    assert dp.debt_total_in_flags(dp.flag("debt_total")) and not dp.debt_total_in_flags(
+        dp.flag("calc_parent")
+    )
+    # the filer saying the lease is outside beats any arithmetic
+    assert (
+        dp.note_lease_inside(**dict(evidence, extensible_list="out"), debt_total=True)
+        is None
     )

@@ -262,7 +262,7 @@ RULES: dict[str, Rule] = {
         # including current maturities (current_inside_total, VST FY2022) is not owed
         Rule(
             "perimeter",
-            3,  # v3: + the company location list kind (2026-12-22 sample)
+            4,  # v3: + the company location list kind (2026-12-22); v4: + debt_total, the filer's debt total holds the lease
             check_keys=("perimeter",),
             owners=(
                 "proof/perimeter.py:apply_perimeter",
@@ -270,6 +270,7 @@ RULES: dict[str, Rule] = {
                 "proof/perimeter.py:_note_lease_inside",
                 "common/debt_perimeter.py:note_lease_inside",
                 "common/debt_perimeter.py:extensible_list_in_flags",
+                "common/debt_perimeter.py:debt_total_in_flags",
                 "common/debt_perimeter.py:current_inside_total",
             ),
             data_points=("total_debt",),

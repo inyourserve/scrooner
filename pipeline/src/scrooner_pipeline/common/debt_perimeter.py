@@ -30,6 +30,7 @@ INSIDE_FLAGS: dict[str, str] = {
     "company_extensible_list": "finance lease inside a debt line in the company's other filings (ExtensibleList 'in'): not added",
     "equals_debt_line": "finance lease equals a face debt line: inside it, not added",
     "debt_and_lease_total": "a debt-and-finance-lease total exists: not added",
+    "debt_total": "finance lease inside the filer's own debt total (calculation): not added",
 }
 OUTSIDE_EXTENSIBLE_LIST = "ExtensibleList: out"
 # a debt-AND-lease total (LongTermDebtAndFinanceLease*), not the lease schedule (FinanceLeaseLiabilityPaymentsDue*)
@@ -47,6 +48,7 @@ def note_lease_inside(
     equals_debt_line: bool = False,
     debt_and_lease_total: bool = False,
     company_extensible_list: bool = False,
+    debt_total: bool = False,
 ) -> str | None:
     """The evidence kind placing a note finance lease inside a debt line the total carries, else None (the lease is
     owed and added). `extensible_list` is the filer's location answer ('in', 'out' or None); `calc_parents` the
@@ -57,6 +59,8 @@ def note_lease_inside(
     debt = set(debt_lines)
     if extensible_list == "out":
         return None
+    if debt_total:
+        return "debt_total"  # the filer's debt total sums the lease and equals the debt lines counted
     if extensible_list is None and parents and not parents & debt:
         return None  # a calc arc under a non-debt line: outside
     if extensible_list == "in":
@@ -76,6 +80,11 @@ def note_lease_inside(
 
 def flag(kind: str) -> str:
     return INSIDE_FLAGS[kind]
+
+
+def debt_total_in_flags(flags: str | None) -> bool:
+    """The resolver row records that the filer's own debt total already holds the lease."""
+    return INSIDE_FLAGS["debt_total"] in (flags or "")
 
 
 def company_extensible_list_in_flags(flags: str | None) -> bool:

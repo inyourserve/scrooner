@@ -673,7 +673,7 @@ def test_payable_on_demand_alone_is_not_a_loan(monkeypatch, basis, total):
 @pytest.mark.parametrize(('name', 'end', 'total'), [
     ('TGLS18', '2018-12-31', '251415000'),   # 6% seller note inside 'Long Term Payable associated to GM&P acquisition'
     ('TGLS18', '2017-12-31', '224258000'),   # the 29,000 is unpaid purchase price: no note, no rate
-    ('TGLS19', '2019-12-31', '268311000'), ('TGLS19', '2020-12-31', '224486000'),
+    ('TGLS19', '2019-12-31', '268933000'), ('TGLS19', '2020-12-31', '224486000'),
     ('CLF17', '2017-12-31', '2352000000'),   # 47.8 million of capital leases the note places in other liabilities
     ('BSRR24', '2023-12-31', '315464000'),   # 130.0 million of overnight fed funds inside 'Other borrowings'
     ('TGL25', '2024-06-30', '47452'),        # 'Insurance loan' 38,371
@@ -741,3 +741,71 @@ def test_an_unread_payable_outside_the_related_and_acquisition_captions_is_kept_
     monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2017-12-31', 'ShortTermNonBankLoansAndNotesPayable'))
     r = _columns('CLF17')['2017-12-31']
     assert D(r['value']) == D('2396200000') and 'nonborrowing_line_note_unread: Partnership distribution payable' in r['flags'], (r['value'], r['flags'])
+
+
+# verify-5: a lease amount is counted once, repos itemized in a line come out, equity and fee lines are no debt, and the lease
+# note's class of a line beats its element. Each figure was read in the filing.
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('GOLF19', '2019-12-31', '402332000'),   # non-current lease inside the note's debt total, the current 8 is not
+    ('GOLF21', '2021-12-31', '315247000'),
+    ('AMP25', '2024-12-31', '5472000000'),   # the 9 of finance leases is inside long-term debt 2,842
+    ('APA21', '2021-03-31', '8715000000'),
+    ('GABC20', '2020-12-31', '141624000'),   # 52,905 of repurchase agreements and the 3,224 lease are inside 194,529
+    ('GABC20', '2019-12-31', '305950000'),
+    ('NDRA24', '2023-12-31', '28484'),       # 'Stock payable' sits in stockholders' equity
+    ('NDRA24', '2024-12-31', '0'),           # 'Warrant Liability' under a 'Long Term Debt' header
+    ('BLTH23', '2022-12-31', '393262'),      # Note 5 calls the line a capital lease
+    ('BLTH24', '2024-12-31', '5585781'),
+    ('STE24', '2024-03-31', '3206100000'),   # finance leases are in other liabilities: the two lines are operating
+    ('DMAC22', '2021-12-31', '7000'),        # the elements are swapped: the face's finance lines are 4 + 3
+    ('NINE18', '2018-12-31', '427973000'),
+    ('NINE19', '2019-12-31', '395255000'),
+    ('VNRX21', '2021-12-31', '3628666'),     # the current 48,958 once
+])
+def test_verify_5_cells(name, end, total):
+    r = _columns(name)[end]
+    assert r['value'] != '' and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_an_operating_lease_captioned_financing_obligation_is_not_debt():
+    for r in _columns('BCRX21').values():
+        assert 'OperatingLeaseLiability' not in r['tags'], r['parts']
+
+
+def test_a_payable_claimed_only_by_its_element_and_an_operating_lease_are_not_debt():
+    r = _columns('ELVG20')['2020-12-31']
+    assert 'OtherNotesPayable' not in r['tags'] and 'FinanceLease' not in r['tags'], (r['value'], r['parts'])
+
+
+def test_a_fee_owed_on_a_note_is_not_the_note():
+    r = _columns('ASBP25')['2025-12-31']
+    assert 'PromissoryNoteFee' not in r['tags'] and r['value'] == '', (r['value'], r['flags'], r['parts'])   # held: subscription loans unread
+
+
+TGLS_622 = ('0001493152-21-005578', '2019-12-31', 'LongTermLiabilitiesFromRelatedParties')
+
+
+def test_loan_wording_carries_over_from_the_adjacent_earlier_filing():
+    r = _columns('TGLS19')['2019-12-31']
+    assert D(r['value']) == D('268933000'), (r['value'], r['flags'], r['parts'])
+    assert '0001493152-19-003046' in r['parts'] and '0001493152-20-003520' in r['parts']
+
+
+@pytest.mark.parametrize('change', [
+    {'contradicted_by': 'trade payable'},                 # this filing calls it something else
+    {'counterparty': 'another party'},
+    {'prior_balance_as_restated': '500000'},              # not the same line's balance
+    {'prior_period_end': '2017-12-31'},                   # not the adjacent year
+    {'prior_basis': ''},                                  # the earlier filing gave no loan wording
+])
+def test_no_carry_over_unless_all_conditions_hold(monkeypatch, change):
+    monkeypatch.setitem(total_debt.PAYABLES_LOANS, TGLS_622, dict(total_debt.PAYABLES_LOANS[TGLS_622], **change))
+    r = _columns('TGLS19')['2019-12-31']
+    assert D(r['value']) == D('268311000'), (r['value'], r['flags'])
+
+
+def test_an_equity_line_is_never_debt_even_when_its_label_names_debt():
+    f = dict(FX['NDRA24'])
+    f['lines'] = f['lines'].replace('Stock payable', 'Debt conversion reserve')
+    r = next(x for x in total_debt.run([f], [dict(cik=f['cik'], a=f['a'], p=f['p'], vals=f['vals'])], {}) if x['period_end'] == '2023-12-31')
+    assert D(r['value']) == D('28484'), (r['value'], r['flags'], r['parts'])
