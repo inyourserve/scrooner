@@ -1,6 +1,7 @@
 """Operational status CLI for pipeline freshness, runs, and dead letters."""
 
 import json
+import os
 
 import typer
 
@@ -28,6 +29,10 @@ def status(
             load_operational_snapshot(conn, fsn_alert_enabled=fsn_freshness_alert)
         )
     typer.echo(json.dumps(report, indent=2, default=str))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and report["warnings"]:
+        with open(summary, "a") as fh:
+            fh.write("".join(f"WARNING {line}\n\n" for line in report["warnings"]))
     if fail_on_alert and report["alerts"]:
         raise typer.Exit(1)
 

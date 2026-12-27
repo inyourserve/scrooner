@@ -4,8 +4,9 @@ doc 08 for why this table has no exchange/status column.
 
 The table is the current view of the list (upsert; a row SEC drops stays). Nothing
 stored is lost: each row is copied to raw.company_universe_history before a run
-changes it, and every accepted payload is kept in Storage, byte for byte.
-A list much smaller than the last accepted one writes nothing.
+changes it, and every payload is kept in Storage, byte for byte.
+A list much smaller than the last accepted one is stored under rejected/ and changes no table.
+An accepted refresh is recorded in raw.collector_runs, in the upsert's transaction.
 """
 
 import hashlib
@@ -14,6 +15,7 @@ from datetime import datetime, timezone
 
 import psycopg
 import structlog
+from psycopg.types.json import Jsonb
 
 from scrooner_pipeline.collector.storage import SupabaseStorageClient
 from scrooner_pipeline.common.sec_client import SECClient
@@ -37,6 +39,11 @@ KEEP_PRIOR_ROWS_SQL = """
     join unnest(%(ciks)s::text[], %(tickers)s::text[]) as k(cik, ticker)
       on u.cik = k.cik and u.ticker = k.ticker
     on conflict (cik, ticker, collected_at) do nothing
+"""
+# The record of an accepted refresh: what the freshness check reads (operations.py). Only accepted lists get one.
+RECORD_REFRESH_SQL = """
+    insert into raw.collector_runs (run_type, job, params_key, status, finished_at, stats)
+    values ('bootstrap', 'company_universe', 'ciks=ALL|limit=None', 'succeeded', now(), %s)
 """
 
 
@@ -83,18 +90,19 @@ def last_list_cik_count(conn: psycopg.Connection) -> int:
     return count
 
 
-def check_list_size(rows: list[dict], previous: int) -> None:
-    """Raises on an empty list, or one shrunk past the floor. No previous list: any non-empty one passes."""
-    fetched = len({row["cik"] for row in rows})
-    if not fetched or fetched * 100 < previous * (100 - UNIVERSE_MAX_SHRINK_PERCENT):
-        raise ValueError(
-            f"company_tickers.json has {fetched} distinct CIKs, the last accepted list had {previous}: empty or more "
-            f"than {UNIVERSE_MAX_SHRINK_PERCENT}% smaller. Nothing was written."
-        )
+def rejection_reason(fetched: int, previous: int) -> str | None:
+    """Why a list of `fetched` distinct CIKs is refused, or None. No previous list: any non-empty one passes."""
+    if not fetched:
+        return "empty"
+    if fetched * 100 < previous * (100 - UNIVERSE_MAX_SHRINK_PERCENT):
+        return "shrunk"
+    return None
 
 
-def upsert_company_universe(conn: psycopg.Connection, rows: list[dict]) -> int:
-    """Keeps the stored rows, then upserts: one transaction, so both happen or neither."""
+def upsert_company_universe(
+    conn: psycopg.Connection, rows: list[dict], storage_path: str
+) -> int:
+    """Keeps the stored rows, upserts, records the refresh: one transaction, so all happen or none."""
     with conn.cursor() as cur:
         cur.execute(
             KEEP_PRIOR_ROWS_SQL,
@@ -113,6 +121,18 @@ def upsert_company_universe(conn: psycopg.Connection, rows: list[dict]) -> int:
             """,
             rows,
         )
+        cur.execute(
+            RECORD_REFRESH_SQL,
+            (
+                Jsonb(
+                    {
+                        "rows": len(rows),
+                        "ciks": len({row["cik"] for row in rows}),
+                        "storage_path": storage_path,
+                    }
+                ),
+            ),
+        )
     conn.commit()
     return len(rows)
 
@@ -122,15 +142,24 @@ def collect_company_universe(conn: psycopg.Connection) -> int:
     with SECClient() as client:
         content = client.get(COMPANY_TICKERS_URL).content
     rows = parse_company_tickers(content)
-    # Before any write: a partial list must not change rows or move collected_at (the freshness check reads it).
-    check_list_size(rows, last_list_cik_count(conn))
-    # The same bytes on the same day land on the same object, so a re-run adds nothing.
+    # Decided before any table write: a partial list must not change rows or count as a refresh.
+    fetched = len({row["cik"] for row in rows})
+    previous = last_list_cik_count(conn)
+    reason = rejection_reason(fetched, previous)
+    # The name carries the content hash, so a name is only ever written with the same bytes.
     sha256 = hashlib.sha256(content).hexdigest()
     day = datetime.now(timezone.utc).date().isoformat()
+    name = f"{day}/{sha256}.json"
+    if reason:
+        name = f"rejected/{day}/{sha256}_{reason}_fetched-{fetched}_previous-{previous}.json"
     with SupabaseStorageClient() as storage:
-        storage_path = storage.upload(
-            f"sec/company_universe/{day}/{sha256}.json", content
+        storage_path = storage.upload(f"sec/company_universe/{name}", content)
+    if reason:
+        raise ValueError(
+            f"company_tickers.json rejected ({reason}): {fetched} distinct CIKs, the last accepted list had "
+            f"{previous}; the floor is {UNIVERSE_MAX_SHRINK_PERCENT}% smaller. No table was written. Payload kept at "
+            f"{storage_path}"
         )
-    count = upsert_company_universe(conn, rows)
+    count = upsert_company_universe(conn, rows, storage_path)
     logger.info("company_universe.collected", rows=count, storage_path=storage_path)
     return count

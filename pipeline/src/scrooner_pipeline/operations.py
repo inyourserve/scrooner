@@ -30,17 +30,21 @@ class FreshnessTarget:
     timestamp_sql: str
     row_count_sql: str
     maximum_age: timedelta
+    # No timestamp yet: reported as a warning instead of an alert (state "warn_only").
+    warn_until_first: bool = False
 
 
 FRESHNESS_TARGETS = (
     FreshnessTarget(
         # The list of registrants the collector knows. Nothing refreshed it from 2026-08-13 (it was a hand-run
         # command), so successor registrants created since were never discovered (doc 02, 2026-12-27).
-        # company-universe-weekly.yml refreshes it; every row SEC still lists gets a new collected_at.
+        # The timestamp is the last accepted refresh (collector/universe.py), not collected_at: the August rows have
+        # one already. Warn-only until the first accepted refresh exists, red after 8 days from then on.
         "company_universe",
-        "select max(collected_at) from raw.company_universe",
+        "select max(finished_at) from raw.collector_runs where job = 'company_universe' and status = 'succeeded'",
         "select count(*) from raw.company_universe",
         timedelta(days=8),
+        warn_until_first=True,
     ),
     FreshnessTarget(
         "sec_companyfacts",
@@ -340,6 +344,7 @@ class FreshnessReading:
     latest_at: datetime | None
     row_count: int
     maximum_age: timedelta
+    warn_until_first: bool = False
 
     def age(self, now: datetime) -> timedelta | None:
         if self.latest_at is None:
@@ -351,6 +356,8 @@ class FreshnessReading:
 
     def state(self, now: datetime) -> str:
         age = self.age(now)
+        if age is None and self.warn_until_first:
+            return "warn_only"
         if age is None or self.row_count == 0:
             return "missing"
         return "stale" if age > self.maximum_age else "fresh"
@@ -392,6 +399,7 @@ def load_operational_snapshot(
             latest_at=_scalar(conn, target.timestamp_sql),
             row_count=int(_scalar(conn, target.row_count_sql) or 0),
             maximum_age=target.maximum_age,
+            warn_until_first=target.warn_until_first,
         )
         for target in FRESHNESS_TARGETS
     )
@@ -503,7 +511,7 @@ def evaluate_alerts(snapshot: OperationalSnapshot) -> list[str]:
     alerts = [
         f"freshness_{reading.state(now)}:{reading.source}"
         for reading in snapshot.freshness
-        if reading.state(now) != "fresh"
+        if reading.state(now) not in ("fresh", "warn_only")
     ]
     alerts.extend(
         f"unresolved_dead_letters:{layer}:{count}"
@@ -561,12 +569,22 @@ def evaluate_alerts(snapshot: OperationalSnapshot) -> list[str]:
     return alerts
 
 
+def evaluate_warnings(snapshot: OperationalSnapshot) -> list[str]:
+    """Visible in the report, never failing the gate."""
+    return [
+        f"freshness_warn_only:{reading.source}: no accepted refresh exists yet, so this check cannot fail"
+        for reading in snapshot.freshness
+        if reading.state(snapshot.generated_at) == "warn_only"
+    ]
+
+
 def snapshot_as_dict(snapshot: OperationalSnapshot) -> dict:
     alerts = evaluate_alerts(snapshot)
     return {
         "status": "alert" if alerts else "ok",
         "generated_at": snapshot.generated_at.isoformat(),
         "alerts": alerts,
+        "warnings": evaluate_warnings(snapshot),
         "freshness": [
             {
                 "source": reading.source,
