@@ -40,6 +40,18 @@ def _printed_dashes():
 
 
 PRINTED_DASH = _printed_dashes()
+
+
+def _printed_signs():
+    """{(accession, period_end, tag, member): the figure as the debt note prints it} where the XBRL fact carries another sign
+    (rules/note_sign.csv, each row read on the R page: Peoples 'Other (4)' tagged +4,000)."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules', 'note_sign.csv')
+    if not os.path.exists(p): return {}
+    with open(p) as fh:
+        return {(r['accession'], r['period_end'], r['tag'], r['member']): D(r['printed_value']) for r in csv.DictReader(fh)}
+
+
+PRINTED_SIGN = _printed_signs()
 # a liability for notes the company issued and owes their holders ('Payable to holders of structured notes', CIK 1848275). Dhairya
 # 2026-12-27: follow the filer's own classification, never the label alone. It is debt only when a borrowings caption, a debt
 # calculation or the filer's own debt total includes it; otherwise (there the holders bear the portfolio losses) it is held
@@ -129,6 +141,7 @@ def face_borrowing(l):
 
 
 BY_LABEL = 'face liability line the filing labels a borrowing'
+BY_PLACE = 'face liability line captioned a borrowing, whatever its element'
 BY_TAXONOMY = 'face liability line whose element the FASB calculation linkbase sums into a debt total'
 
 
@@ -640,6 +653,10 @@ def run(filings, vals, flloc):
         # X238: VIE / securitization lines the branches above do not take, before the 'Liabilities' total
         liab_ln = next((l['ln'] for l in lines if l['ln'] > a_ln and l['tag'] == 'Liabilities'), e_ln)
         for l in region:
+            if (a_ln < l['ln'] < liab_ln and structural_borrowing(l) and l not in cip_lines and l not in payables and l not in holder_lines
+                    and l not in unknown_od and l['ln'] not in {x['ln'] for x, _ in cand}):
+                cand.append((l, f"{BY_PLACE} ('{l['lb']}')"))
+        for l in region:
             if (a_ln < l['ln'] < liab_ln and not l['tag'].endswith(('Abstract', 'Member')) and vie_debt(l['lb'])
                     and l not in cip_lines and not REPO.match(l['tag']) and l['tag'] not in {x['tag'] for x, _ in cand}):
                 cand.append((l, f"X238: consolidated VIE or securitization borrowing ('{l['lb']}')"))
@@ -1083,7 +1100,7 @@ def run(filings, vals, flloc):
                                 tags='+'.join(l['tag'] for l in repo_comb), parts='; '.join(f"{l['tag']} [BS R{l['rep']}:{l['ln']} holds fed funds purchased / repos with other borrowings]" for l in repo_comb),
                                 r_pages='', value='', flags='debt_incl_repos (ruling 2026-11-14 d)', fl_loc=loc or ''))
                 continue
-            less, unclear = repo_parts(dimensioned, nodes, col)
+            less, unclear = repo_parts(dimensioned, nodes, col, f['a'])
             if unclear:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',
                                 tags='+'.join(t for t, *_ in nodes), parts='; '.join(f'{t}={v} [{loc_} {why}]' for t, v, loc_, why in nodes), r_pages='', value='',
@@ -1170,33 +1187,55 @@ FEDFUNDS_MEMBER = re.compile(r'^FederalFundsPurchased\w*$')
 DEBT_TYPE_AXES = ('ShortTermDebtType', 'DebtInstrument')
 
 
-def repo_parts(dimensioned, nodes, col):
-    """(negative nodes for the repos / fed funds the filing itemizes inside claimed lines at `col`, the lines where it cannot be
-    told how much). A record counts when its only axes are the debt type and the consolidated view the line itself is read in."""
+def repo_parts(dimensioned, nodes, col, accession):
+    """(signed nodes taking out the repos / fed funds the filing itemizes inside claimed lines at `col`, the lines where it cannot).
+    A component is netted only when the line's itemized parts of one debt-type breakdown, each with its printed sign, add up to the
+    line. A breakdown counts when its only other axes are the consolidated view the line is read in."""
     less, unclear = [], []
     for t, v, loc_, _ in nodes:
         base, _, body = t.partition('[')
         if REPO.match(base) or 'Warehouse' in base: continue
         mine = dict(p.split('=', 1) for p in body.rstrip(']').replace(',', ';').split(';') if '=' in p)
-        found = {}   # kind -> {value: (pairs)}
+        groups = {}   # (debt axes, view) -> {debt members: (pairs, {values})}
         for coreg, seg, x in dimensioned.get((base, col), ()):
             if coreg: continue
             pairs = [tuple(p.split('=', 1)) for p in seg.split(';') if p]
-            kinds = {('repo' if REPO_MEMBER.match(m) else 'fed' if FEDFUNDS_MEMBER.match(m) else None) for a, m in pairs if a in DEBT_TYPE_AXES}
-            kinds.discard(None)
-            rest = [(a, m) for a, m in pairs if a not in DEBT_TYPE_AXES]
+            debt = tuple((a, m) for a, m in pairs if a in DEBT_TYPE_AXES)
+            rest = tuple((a, m) for a, m in pairs if a not in DEBT_TYPE_AXES)
             view = all(mine.get(a) == m or (a in ('ConsolidatedEntities', 'LegalEntity') and m.startswith('ConsolidatedEntit') and not mine) for a, m in rest)
-            if len(kinds) != 1 or not view or not x: continue
-            found.setdefault(kinds.pop(), {}).setdefault(x, []).append(pairs)
-        if not found: continue
-        if any(len(vals) != 1 for vals in found.values()) or sum((next(iter(vals)) for vals in found.values()), D(0)) > v:
+            if not debt or not view: continue
+            key = (tuple(a for a, _ in debt), rest)
+            groups.setdefault(key, {}).setdefault(debt, (pairs, set()))[1].add(x)
+        kind = lambda debt: ('repo' if any(REPO_MEMBER.match(m) for _, m in debt) else 'fed' if any(FEDFUNDS_MEMBER.match(m) for _, m in debt) else None)
+        holding = [g for g in groups.values() if any(kind(d) and any(vals) for d, (_, vals) in g.items())]
+        if not holding: continue
+        answers = []
+        for g in holding:
+            if any(len(vals) != 1 for _, vals in g.values()): continue
+            printed = {d: PRINTED_SIGN.get((accession, col, base, d[0][1]), next(iter(vals))) for d, (_, vals) in g.items()}
+            if sum(printed.values(), D(0)) != v: continue
+            answers.append({(d, printed[d]): g[d][0] for d in g if kind(d) and printed[d]})
+        if not answers or len({sum(x for _, x in a) for a in answers}) != 1:
             unclear.append(t); continue
-        for kind_, vals in sorted(found.items()):
-            (x, at), = vals.items()
-            pairs = min(at, key=len)
-            less.append((f"-{base}[{','.join(f'{a}={m}' for a, m in pairs)}]", -x, loc_,
-                         f'{"repurchase agreements" if kind_ == "repo" else "federal funds purchased"} the debt note itemizes inside the line'))
+        for (debt, x), pairs in sorted(answers[0].items()):
+            less.append((f"{'-' if x > 0 else ''}{base}[{','.join(f'{a}={m}' for a, m in pairs)}]", -x, loc_,
+                         f'{"repurchase agreements" if kind(debt) == "repo" else "federal funds purchased and other"} the debt note itemizes inside the line'))
     return less, unclear
+
+
+# X270 verify-2 (Banner 'Advances from FHLB' tagged FederalHomeLoanBankBorrowingsFairValueDisclosure): a liabilities-section line
+# is claimed by its place and caption; a misused element never rejects it.
+STRUCT_BORROWING_LB = re.compile(
+    r'(?i)^((short[- ]term |long[- ]term |other )*(advances?|borrowings?) from (the )?(federal home loan banks?|fhlb)( of [a-z ]+?| \w+)?'
+    r'|(federal home loan bank|fhlb)( of [a-z ]+?)?( \(fhlb\))? (advances|borrowings)( and other borrowings)?'
+    r'|((other|short[- ]term|long[- ]term|subordinated|senior|secured|unsecured) )*(borrowings|debt|notes payable))'
+    r'([\s,\-\u2013\u2014]*(net( of [\w ]+)?|(current|non[- ]?current|long[- ]?term)( portion)?))?$')
+
+
+def structural_borrowing(l):
+    lb = ' '.join(PARENS.sub(' ', LABEL_NOISE.sub(' ', NOTE_REF_LB.sub(' ', l['lb']))).split()).strip(' :,')
+    return bool(STRUCT_BORROWING_LB.match(lb) and l['val'] is not None and l['prole'] != 'totalLabel'
+                and not l['tag'].endswith(('Abstract', 'Member')) and not REPO.match(l['tag']))
 
 
 def member_facts_of(raw):

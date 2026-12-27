@@ -152,7 +152,10 @@ def test_nbhc_zero_beside_repos_is_derived_and_badged():
 ])
 def test_nbhc_shape_without_structural_proof_stays_held(old, new):
     r = _nbhc(old, new)
-    assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
+    if 'borrowings|' in new and old == '|Other liabilities|':   # a line captioned 'Other borrowings' is itself debt now: never 0
+        assert r['value'] == '140130000.0000', (r['value'], r['flags'])
+    else:
+        assert r['value'] == '' and r['flags'].endswith('debt_line_without_value'), (r['value'], r['flags'])
 
 
 # X270: CIK 1848275 tags 'Payable to customers - a related party' NotesPayableCurrent; its own cash flow statement moves it as an
@@ -263,3 +266,33 @@ def test_repos_of_another_view_are_not_netted(seg):
     f = dict(FX['AMP19'])
     f['facts'] += f'~ShortTermBorrowings|2019-12-31|||{seg};ShortTermDebtType=SecuritiesSoldUnderAgreementsToRepurchase;|50000000.0000'
     assert D(_own(f)['value']) == D('4926000000'), _own(f)['parts']
+
+
+# verify-2: repos come out only when the note's parts, with their printed signs, add to the face line. Peoples FY2018 prints
+# 'Other (4)' tagged +4,000; FY2017 ties with two kinds of repos.
+@pytest.mark.parametrize(('end', 'total'), [('2018-12-31', '414644000'), ('2017-12-31', '236611000')])
+def test_repos_are_netted_only_when_the_note_parts_add_to_the_line(end, total):
+    r = _columns('PEBO18')[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_repos_stay_held_when_the_parts_do_not_add_to_the_line(monkeypatch):
+    monkeypatch.setattr(total_debt, 'PRINTED_SIGN', {})   # the XBRL sign alone gives 356,206 against the face 356,198
+    r = _columns('PEBO18')['2018-12-31']
+    assert r['value'] == '' and 'repos_inside_line_without_one_amount' in r['flags'], (r['value'], r['flags'])
+
+
+# Banner prints 'Advances from FHLB 450,000' under a fair-value disclosure element: place and caption make it debt
+def test_a_borrowing_line_is_claimed_whatever_its_element():
+    r = _columns('BANR19')['2019-12-31']
+    assert D(r['value']) == D('569304000'), (r['value'], r['flags'], r['parts'])
+    assert 'FederalHomeLoanBankBorrowingsFairValueDisclosure=450000000' in r['parts']
+
+
+@pytest.mark.parametrize(('lb', 'debt'), [
+    ('Advances from FHLB', True), ('Federal Home Loan Bank (FHLB) advances and other borrowings', True), ('Long-term debt, net', True),
+    ('Debt, net', True), ('Other borrowings', True), ('Interest on borrowings', False), ('Securities loaned and other borrowings', False),
+    ('Deferred debt costs', False), ('Total borrowings', False),
+])
+def test_borrowing_captions(lb, debt):
+    assert total_debt.structural_borrowing(dict(lb=lb, val=D(1), prole='terseLabel', tag='CustomElement')) is debt
