@@ -39,8 +39,14 @@ def test_the_unit_majority_counts_currencies_only():
     assert worklist.majority({"pure": 1}) is None
 
 
-def test_a_pending_filing_has_no_reading():
+def test_the_pending_filings_lead_in_order_and_have_no_reading():
     with (SCRIPTS / "printed_currency_pending.csv").open(newline="") as fh:
-        pending = {row["accession"] for row in csv.DictReader(fh)}
-    assert len(pending) == 4
-    assert not pending & set(printed_currency.printed())
+        pending = [row["accession"] for row in csv.DictReader(fh)]
+    assert pending[:4] == [
+        "0001193125-26-085815",  # CECO
+        "0001493152-26-044572",  # PTN
+        "0001558370-20-001802",  # UR-Energy
+        "0001493152-26-004135",  # Coda Octopus
+    ]
+    assert len(pending) == len(set(pending)) == 7
+    assert not set(pending) & set(printed_currency.printed())
