@@ -1030,10 +1030,39 @@ def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
 def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
     """QSR FY2025, 0001618756-26-000017 R10: the change (171)M ties cash 1,334 to 1,163."""
     assert _gate([(_INCL_R, -171000000), (_FX_R, 16000000)], 1334000000, 1163000000, -40000000) == (D(-171000000), None)
-    # printed within one unit beats a built-up figure that ties exactly: (171) printed, roll (170), FX 1
+    # printed within one unit beats a built-up figure that ties exactly, on a line that includes FX
     assert _gate([(_INCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-171000000), None)
+    # the same column on the excluding-FX element: (171) is before FX, the change is (170)
+    assert _gate([(_EXCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-170000000), None)
     # and a built-up figure one unit off never serves
     assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _UNTIED
+
+
+# ---- a line before FX is never the change beside an FX figure (tie verify) ----
+@pytest.mark.parametrize('lines,begin,end_cash,summed,want', [
+    # YOU FY2023, 0001856314-24-000023 R8 (thousands): (6,482) before FX (1); cash 68,884 to 62,401
+    ([(_EXCL_R, -6482000), (_FX_R, -1000)], 68884000, 62401000, -6482000, -6483000),
+    # CLF FY2024, 0000764065-25-000058 R7 (millions): (137) before FX (1); cash 198 to 60
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 60000000, -137000000, -138000000),
+    # the generic element equal to its sections is that same line
+    ([(CHG, -137000000), (_FX_R, -1000000), (TOT['cfo'], 105000000), (TOT['cash_flow_investing'], -1000000000),
+      (TOT['cash_flow_financing'], 758000000)], 198000000, 60000000, -137000000, -138000000),
+    # line plus FX one unit from the roll still ties; the line two units off does not
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 59000000, -137000000, -138000000),
+    # the line ties exactly and line plus FX one unit off: still never the line alone
+    ([(_EXCL_R, -137000000), (_FX_R, -1000000)], 198000000, 61000000, -137000000, -138000000),
+    # KD FY2020 type: the including-FX line (13) stands one unit from the roll (12) with FX 1
+    ([(_INCL_R, -13000000), (_FX_R, 1000000)], 50000000, 38000000, -14000000, -13000000),
+    # POST type: the excluding-named line already includes FX (no sum with FX ties)
+    ([(_EXCL_R, 378100000), (_FX_R, 33300000)], 1000000000, 1378100000, 344800000, 378100000),
+])
+def test_a_line_before_fx_is_never_served_alone_beside_an_fx_figure(lines, begin, end_cash, summed, want):
+    assert _gate(lines, begin, end_cash, summed) == (D(want), None)
+
+
+def test_a_line_before_fx_that_only_rounds_to_the_roll_does_not_stand_alone():
+    """(137) before FX (5), roll (138): line plus FX is (142), and the line by itself only rounds to the roll."""
+    assert _gate([(_EXCL_R, -137000000), (_FX_R, -5000000)], 198000000, 60000000, -137000000) == _UNTIED
 
 
 _AMB = (None, 'ambiguous_element_values')

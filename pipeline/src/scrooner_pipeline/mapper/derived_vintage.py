@@ -17,9 +17,12 @@ The figure needs an authoritative copy, else the cell is held. The sum of the se
 prints a line, badged when an FX line is printed.
 
 The gate: where the latest column that prints the year also prints beginning and ending cash, a figure is served only
-when it equals ending less beginning cash. A printed figure that ties exactly comes first, then a printed figure within
-one unit of the column's precision, and only when no printed figure ties at all a built-up one (the line plus an FX
-figure of that column) that ties exactly. The element name never picks. A sum of sections is built up: exact only.
+when it equals ending less beginning cash. A printed figure that includes FX (or stands in a column without an FX
+figure) comes first when it ties exactly, then within one unit of the column's precision; only when no printed figure
+ties at all a built-up one (the line plus an FX figure) that ties exactly. A line before FX beside a nonzero FX figure is
+never the change: line plus FX is, within one unit (the line alone only when it ties exactly and no sum with FX ties).
+The excluding-FX element is such a line, and the generic element when it equals its column's sections. A sum of sections
+is built up: exact only.
 One element holding several figures in one column (same filing, period): the figure a resolver face line states, else the
 one the latest filing holding that element states alone, else none: a cell that needs it is held
 ambiguous_element_values. Nothing depends on the order the facts arrive in. Nothing ties: held net_change_does_not_tie_cash_roll. An older finer figure
@@ -338,6 +341,7 @@ class Proof(NamedTuple):
     value: Decimal
     line: Decimal  # the figure the net-change element holds
     fx: Decimal | None  # the FX figure added to it; None: the value is a printed figure
+    built: bool  # our own addition onto a line that already includes FX, or may
     miss: Decimal  # distance from the cash roll
     face: bool  # the roll is from balances the cash-flow statement presents
 
@@ -345,43 +349,60 @@ class Proof(NamedTuple):
 def _proofs(
     column: Column, rolls: list[Decimal], face: bool, balances: list[Decimal]
 ) -> list[Proof]:
-    """Every reading of one column that equals ending less beginning cash: each figure a net-change element holds, within
-    rounding, or that figure plus an FX figure of the column (one element, or all of them: continuing and discontinued),
-    exactly."""
-    lines = [
-        v
-        for tag in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
-        if tag in column and (v := column[tag][0]) is not None
-    ]
+    """Every reading of one column that equals ending less beginning cash. net_change_in_cash includes FX. A line that
+    includes FX (or a column without an FX figure): the printed figure within rounding, else that figure plus an FX
+    figure (one element, or all of them: continuing and discontinued) exactly. A line before FX beside a nonzero FX
+    figure (the excluding-FX element; the generic element when it equals the column's sections): the line plus the FX
+    figure, within rounding; the line stands alone only when it ties exactly and no sum with FX ties, so the FX is
+    already inside it."""
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
     if len(fx) > 1:
         fx.append(sum(fx, Decimal(0)))
     # the statement's printed precision is read from every figure of the column, both balances included
     figures = [v for v, _, _ in column.values() if v is not None] + balances
-    found = []
-    for line in lines:
-        for amount in [None, *fx]:
-            value = line if amount is None else line + amount
-            misses = [
-                abs(value - r)
-                for r in rolls
-                if (
-                    cell_rules.ties(value, r, _scale([*figures, r]))
-                    if amount is None
-                    else value == r
-                )
-            ]
-            if misses:
-                found.append(Proof(value, line, amount, min(misses), face))
+    sections = _section_sum(column)
+
+    def proof(value: Decimal, line: Decimal, amount, built: bool, exact: bool):
+        misses = [
+            abs(value - r)
+            for r in rolls
+            if (
+                value == r
+                if exact
+                else cell_rules.ties(value, r, _scale([*figures, r]))
+            )
+        ]
+        if not misses:
+            return None
+        return Proof(value, line, amount, built, min(misses), face)
+
+    found: list[Proof] = []
+    for tag in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS:
+        if tag not in column or (line := column[tag][0]) is None:
+            continue
+        before_fx = bool(fx) and (
+            tag in EXCLUDING_FX_TAGS or (tag == _CASH and line == sections)
+        )
+        summed_fx = [
+            p
+            for amount in fx
+            if (p := proof(line + amount, line, amount, not before_fx, not before_fx))
+        ]
+        found += summed_fx
+        if not (before_fx and summed_fx):
+            alone = proof(line, line, None, False, before_fx)
+            if alone:
+                found.append(alone)
     return found
 
 
 def _best(proofs: list[Proof]) -> Proof | None:
-    """The reading of the first tier that has one: printed exact, printed within rounding, built up (a roll the
-    statement presents before any other in each). None: none ties, or the tier holds two figures that differ."""
+    """The reading of the first tier that has one: the statement's figure exact, then within rounding, then a built-up
+    one (a roll the statement presents before any other in each). None: none ties, or the tier holds two figures that
+    differ."""
     if not proofs:
         return None
-    tier = lambda p: (p.fx is not None, p.miss != 0, not p.face)  # noqa: E731
+    tier = lambda p: (p.built, p.miss != 0, not p.face)  # noqa: E731
     first = min(tier(p) for p in proofs)
     chosen = [p for p in proofs if tier(p) == first]
     best = min(chosen, key=lambda p: p.miss)
