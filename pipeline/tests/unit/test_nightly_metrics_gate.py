@@ -1,4 +1,4 @@
-"""NIGHTLY_METRICS=off skips the nightly's metric writers and nothing else. Runs the real scripts with a
+"""NIGHTLY_METRICS=off and NIGHTLY_MAPPER=off each skip their own nightly writers and nothing else. Runs the real scripts with a
 stand-in `uv`, so no database or network is involved."""
 
 import os
@@ -23,7 +23,7 @@ echo "$2 $3" >> "$FAKE_LOG"
 """
 
 
-def _run(tmp_path, script: str, value: str | None):
+def _run(tmp_path, script: str, value: str | None, mapper: str | None = None):
     uv = tmp_path / "uv"
     uv.write_text(FAKE_UV)
     uv.chmod(0o755)
@@ -42,6 +42,9 @@ def _run(tmp_path, script: str, value: str | None):
     env.pop("NIGHTLY_METRICS", None)
     if value is not None:
         env["NIGHTLY_METRICS"] = value
+    env.pop("NIGHTLY_MAPPER", None)
+    if mapper is not None:
+        env["NIGHTLY_MAPPER"] = mapper
     out = subprocess.run(
         ["bash", str(SCRIPTS / script)], capture_output=True, text=True, env=env, timeout=120
     )
@@ -79,3 +82,45 @@ def test_unset_or_any_other_value_runs_everything(tmp_path, value):
 def test_the_workflow_passes_the_variable_to_both_steps():
     text = (ROOT / ".github" / "workflows" / "pipeline-refresh.yml").read_text()
     assert text.count("NIGHTLY_METRICS: ${{ vars.NIGHTLY_METRICS }}") == 2
+
+
+MAPPER_GATED = "mapper gated by NIGHTLY_MAPPER=off"
+MAPPER_STAGES = {"resolve-facts", "split-rebase", "resolve-concept-fallbacks"}
+NORMALIZE_STAGES = {
+    "identity", "periods", "units", "facts", "dedupe", "restatements", "conflict-latest-filed",
+    "derive-interim-quarters", "derive-q4",
+}
+
+
+@pytest.mark.unit
+def test_mapper_off_skips_only_the_canonical_fact_writers(tmp_path):
+    normal, out, summary = _run(tmp_path, "reprocess_recent_filers.sh", None)
+    assert {f"scrooner-map {s}" for s in MAPPER_STAGES} <= normal
+    assert MAPPER_GATED not in out + summary
+    gated, stdout, summary = _run(tmp_path, "reprocess_recent_filers.sh", None, mapper="off")
+    assert normal - gated == {f"scrooner-map {s}" for s in MAPPER_STAGES}
+    assert gated <= normal
+    assert {f"scrooner-normalize {s}" for s in NORMALIZE_STAGES} <= gated
+    assert MAPPER_GATED in stdout and MAPPER_GATED in summary
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["", "on"])
+def test_any_other_mapper_value_runs_the_mapper(tmp_path, value):
+    calls, stdout, summary = _run(tmp_path, "reprocess_recent_filers.sh", None, mapper=value)
+    assert {f"scrooner-map {s}" for s in MAPPER_STAGES} <= calls
+    assert MAPPER_GATED not in stdout + summary
+
+
+@pytest.mark.unit
+def test_both_gates_off_leaves_no_mapper_stage_but_the_tag_library(tmp_path):
+    calls, _, _ = _run(tmp_path, "reprocess_recent_filers.sh", "off", mapper="off")
+    assert {c for c in calls if c.startswith("scrooner-map ")} == {"scrooner-map build-tag-library"}
+
+
+@pytest.mark.unit
+def test_the_workflow_passes_the_mapper_variable_to_the_reprocess_step():
+    text = (ROOT / ".github" / "workflows" / "pipeline-refresh.yml").read_text()
+    step = text.split("NIGHTLY_MAPPER: ${{ vars.NIGHTLY_MAPPER }}")
+    assert len(step) == 2
+    assert step[1].lstrip().startswith("run: pipeline/scripts/reprocess_recent_filers.sh")

@@ -312,6 +312,14 @@ if [ "${NIGHTLY_METRICS:-}" = "off" ]; then
     echo "Reprocess: metrics gated by NIGHTLY_METRICS=off" >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
+# NIGHTLY_MAPPER=off (repo variable, set by pipeline-refresh.yml) skips the stages that write canonical_fact;
+# any other value or unset runs them. The normalize stages (core.filing / core.fact) always run.
+if [ "${NIGHTLY_MAPPER:-}" = "off" ]; then
+  echo "reprocess_recent_filers: mapper gated by NIGHTLY_MAPPER=off"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "Reprocess: mapper gated by NIGHTLY_MAPPER=off" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 for ((i = 0; i < ${#STAGES[@]}; i++)); do
   entry="${STAGES[$i]}"
   kind="${entry%%:*}"
@@ -344,6 +352,14 @@ for ((i = 0; i < ${#STAGES[@]}; i++)); do
     echo "run_sharded: stage 'build-tag-library' took $((SECONDS - started))s (rc=$rc)"
     [ "$rc" -eq 0 ] || FAILED_STAGES="$FAILED_STAGES map:build-tag-library"
     continue
+  fi
+  if [ "${NIGHTLY_MAPPER:-}" = "off" ]; then
+    case "$entry" in
+      map:resolve-facts | map:split-rebase | map:resolve-concept-fallbacks)
+        echo "run_sharded: stage '${stage}' took 0s (skipped, mapper gated by NIGHTLY_MAPPER=off)"
+        continue
+        ;;
+    esac
   fi
   metric_stage=""
   case "$entry" in
