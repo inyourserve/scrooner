@@ -676,9 +676,25 @@ def calculate_for_company(
                 if metric_name == "net_change_in_cash" and value is not None:
                     if cash_facts is None:
                         cash_facts = _cash_facts(conn, company_id)
+                    margins: list[Decimal] = []
                     value, badge = derived_vintage.net_change(
-                        end, start, value, source_holds, cash_facts, fiscal_period
+                        end,
+                        start,
+                        value,
+                        source_holds,
+                        cash_facts,
+                        fiscal_period,
+                        margins,
                     )
+                    if margins:  # metric_value has no provenance column: the run log keeps the tie margin
+                        logger.info(
+                            "calculate.net_change_tie_margin",
+                            company_id=company_id,
+                            period_end=str(end),
+                            fiscal_period=fiscal_period,
+                            value=str(value),
+                            margin=str(margins[0]),
+                        )
                     if value is None:
                         null_reason, badge = (
                             f"{derived_vintage.NOT_VERIFIED}: {badge}",

@@ -1022,3 +1022,46 @@ def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
              bal(restricted, opening, 1015, True), bal(restricted, end, 33609, True),
              bal(_BAL, opening, 1015, False), bal(_BAL, end, 339199, False)]
     assert derived_vintage.net_change(end, y, D(338184), derived_vintage.Source(), facts, 'FY') == (D(338184), None)
+
+
+# ---- exact before rounding, printed before built up (verify-5) ----
+def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
+    """QSR FY2025, 0001618756-26-000017 R10: the change (171)M ties cash 1,334 to 1,163; the same element also holds (105)
+    and 66 in the column, and FX is 16."""
+    lines = [(_INCL_R, -171000000), (_INCL_R, 66000000), (_INCL_R, -105000000), (_FX_R, 16000000)]
+    assert _gate(lines, 1334000000, 1163000000, -40000000) == (D(-171000000), None)
+    # printed within one unit beats a built-up figure that ties exactly: (171) printed, roll (170), FX 1
+    assert _gate([(_INCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-171000000), None)
+    # and a built-up figure one unit off never serves
+    assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _UNTIED
+
+
+def test_one_unit_of_rounding_serves_and_records_its_margin():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    facts = [(CHG, y, end, D(43000000), 1, True, True, True, 1), (_BAL, o, o, D(100000000), 1, True, True, True, 1),
+             (_BAL, end, end, D(144000000), 1, True, True, True, 1)]
+    margins = []
+    got = derived_vintage.net_change(end, y, D(43000000), derived_vintage.Source(), facts, 'FY', margins)
+    assert got == (D(43000000), None) and margins == [D(1000000)]
+
+
+def test_one_and_a_half_units_is_not_a_tie():
+    assert _gate([(CHG, 4000000)], 100000000, 105500000, 4000000) == _UNTIED   # 1.5 units of the coarser figure
+    assert _gate([(CHG, 43000000)], 100000000, 145000000, 43000000) == _UNTIED   # two units
+    assert not cell_rules.ties(D(4000000), D(5500000), D(1000000))   # 1.5 units of the printed precision
+    assert not cell_rules.ties(D(4000000), D(5500000))
+    assert cell_rules.ties(D(4000000), D(5000000))
+
+
+def test_without_a_line_the_sum_of_the_sections_ties_exactly_or_not_at_all():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    facts = [(TOT['cfo'], y, end, D(1), 1, True, True, True, 1), (_BAL, o, o, D(100000000), 1, True, True, True, 1),
+             (_BAL, end, end, D(144000000), 1, True, True, True, 1)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(44000000), none, facts, 'FY') == (D(44000000), None)
+    assert derived_vintage.net_change(end, y, D(43000000), none, facts, 'FY') == _UNTIED
+
+
+def test_the_balances_set_the_printed_precision():
+    """A line and a roll in whole millions beside balances in tenths: one million apart is ten units, not a tie."""
+    assert _gate([(CHG, 4000000)], 100100000, 105100000, 4000000) == _UNTIED
