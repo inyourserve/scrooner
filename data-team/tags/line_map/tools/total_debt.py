@@ -140,7 +140,17 @@ def row_figures(face_row):
     return out
 
 
-def face_gate(nodes, accession, labels, by_segment=()):
+def prints_dash(face_row, column):
+    """The row of a two-column balance sheet prints a dash in this column ('Financing lease liabilities | 38,689 | —')."""
+    cells = [c.replace('$', '').strip() for c in face_row.split(' | ')[1:]]
+    cells = [c for c in cells if c in DASHES or PRINTED_NUMBER.match(c.rstrip(')').lstrip('(').strip())]
+    return len(cells) == 2 and column in ('own', 'comparative') and cells[column == 'comparative'] in DASHES
+
+
+DASHES = ('—', '–', '-', '―')
+
+
+def face_gate(nodes, accession, labels, by_segment=(), column=None):
     """ONE rule for every face claim (tag or caption): a face line counts only if its PRINTED caption is a borrowing caption,
     and each printed row counts once, at the figure it prints (EQIX FY2019 prints CapitalLeaseObligationsCurrent 77,844 on the
     row FinanceLeaseLiabilityCurrent 70,795 is also claimed for). A line whose caption is unread is kept, as main counts it.
@@ -175,6 +185,8 @@ def face_gate(nodes, accession, labels, by_segment=()):
         printed = [n for n, _ in claims if not figures or carries(figures, n[1])]
         if len({n[1] for n in printed}) == 1:
             kept.append(id(printed[0]))
+        elif not printed and prints_dash(claims[0][1].get('face_row') or '', column):
+            continue   # the face prints a dash in this column: the tagged figure is not the line's (MRNA's ASC 842 adoption figure)
         else:
             unclear.append((claims[0][0][0], f"{claims[0][1]['printed_caption']}: the row does not print one figure for the claim"))
     kept = [n for n in nodes if id(n) in set(kept)]
@@ -1196,6 +1208,7 @@ def run(filings, vals, flloc):
             else:
                 royal_lines = []
             with_facility = set()   # this column only: `considered` is the filing's
+            face_line_labels = {f"BS R{l['rep']}:{l['ln']}": l['lb'] for l in lines}
             if any(FACILITY_WHY in why for _, _, _, why in nodes):
                 # a facility balance never stands alone beside other printed borrowings (MannKind FY2020 'Paycheck Protection Program
                 # loan', FY2021 'Promissory notes'): every other borrowing line of the liabilities section is debt with it
@@ -1208,8 +1221,30 @@ def run(filings, vals, flloc):
                             and not NOT_BORROWING_TAG.search(l['tag']) and not REPO.match(l['tag']) and not AFFIL.match(l['tag'])):
                         nodes.append((l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"borrowing line beside the credit facility ('{l['lb']}')"))
                         with_facility.add(l['ln'])
+            if kind == 'comparative':   # a line the filing prints only for the earlier year (pre-842 'Lease financing obligation')
+                held_by = descendants(arcs, {t.split('[')[0] for t, *_ in nodes}, onbs)
+                for l in region:
+                    v = vv[col].get(l['tag'])
+                    if (l['val'] is None and v and a_ln < l['ln'] < e_ln and l['ln'] not in considered and l['tag'] not in held_by
+                            and l['prole'] != 'totalLabel' and not l['tag'].endswith(('Abstract', 'Member')) and not REPO.match(l['tag'])
+                            and l['tag'] not in {t for t, *_ in nodes} and comparative_only_debt(f['a'], l, v)):
+                        nodes = nodes + [(l['tag'], v, f"BS R{l['rep']}:{l['ln']}", f"X270: a debt line the filing prints for the earlier year only ('{l['lb']}')")]
+                        main_skips.add(f"BS R{l['rep']}:{l['ln']}")
+                        with_facility.add(l['ln'])   # claimed here, so not an unclaimed borrowing below
+            # a member-only line whose figure a claimed consolidated line already holds is counted there (Corebridge: the debt total
+            # 12,392 includes the 1,938 of consolidated investment entities printed beside it)
+            inside_total = parts_inside_totals(nodes, f.get('facts') or '', col)
+            if inside_total:
+                note_badge += [face_line_labels.get(loc_, t) for t, _, loc_, _ in inside_total]
+                nodes = [n for n in nodes if n not in inside_total]
+            lease = lease_note_total(nodes, [l for l in region if a_ln < l['ln'] < e_ln], f['a'], vv[col].get('FinanceLeaseLiability'),
+                                     lambda l: l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))
+            if lease:
+                nodes, covered = lease
+                with_facility |= covered   # the lease lines are inside the note's total: not unclaimed borrowings
+                note_badge.append('finance lease total from the lease note')
             by_segment = {t.split('[')[0] for t, *_ in nodes if any('BusinessSegments=' in seg for _, seg, _ in dimensioned.get((t.split('[')[0], col), ()))}
-            gated, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment)
+            gated, unread, unsaid, interbank = face_gate(nodes, f['a'], {l['tag']: l['lb'] for l in lines}, by_segment, kind)
             # Dhairya 2026-12-27: until a filing's captions are read the column serves as main does. It holds only when a caption
             # that was read makes the claim depart from main's and another line of the column is unread
             on_main = [n for n in nodes if n[2] not in main_skips]   # main claims a line by place only on its borrowing caption
@@ -1473,6 +1508,61 @@ def unclaimed_borrowing_captions(left_lines, value_of, accession):
                 and not NOT_BORROWING_LB.search(caption) and not NOT_UNCLAIMED_PRINT.search(caption)):
             out.append(row['printed_caption'])
     return out
+
+
+def comparative_only_debt(accession, line, value):
+    """A line with a figure only in the earlier column that is debt: a finance lease or financing obligation by label, or a printed
+    borrowing caption."""
+    lb = NOTE_REF_LB.sub(' ', line['lb'])
+    if (FIN_OBL_LB.search(lb) and not NOT_FIN_OBL_LB.search(line['lb'])) or failed_sale_financing(line['lb']):
+        return True
+    row = printed_row(accession, line['tag'], line['lb'], value)
+    return bool(row and borrowing_caption(AT_FAIR_VALUE.sub('', row['printed_caption'])))
+
+
+def parts_inside_totals(nodes, facts, col):
+    """The member-only nodes on the consolidation axis whose figure is the same member's figure of a claimed consolidated line:
+    the undimensioned value includes every consolidated entity, so adding the member again counts it twice."""
+    members = {}
+    for r in facts.split('~'):
+        p = r.split('|')
+        if len(p) == 6 and p[1] == col and not p[3] and CONSOLIDATION_MEMBER.match(p[4]):
+            members[p[0], p[4].rstrip(';')] = D(p[5])
+    plain = [t for t, _, loc_, _ in nodes if '[' not in t]
+    out = []
+    for n in nodes:
+        t, v, _, _ = n
+        base, _, body = t.partition('[')
+        if body and any(members.get((other, body.rstrip(']'))) == v for other in plain if other != base):
+            out.append(n)
+    return out
+
+
+CONSOLIDATION_MEMBER = re.compile(r'^ConsolidatedEntities=\w+;?$')
+# one face line for operating and finance leases together
+MIXED_LEASE_PRINT = re.compile(r'(?i)^(current (portion|maturities) of )?lease (liabilities|liability|obligations)(,? (current( portion)?|net of current portion))?$')
+
+
+def lease_note_total(nodes, region, accession, stated, value_of):
+    """(nodes, line numbers covered) where the face prints finance leases only inside lines that also hold operating leases (Watsco
+    'Current portion of lease liabilities', 'Total long-term obligations'): debt is then the finance lease total the filing states.
+    None unless every claimed node is such a mixed line, a sum of the lease lines, or a finance lease line."""
+    def mixed(n):
+        row = printed_row(accession, n[0], n[0], n[1])
+        return bool(row and MIXED_LEASE_PRINT.match(' '.join(PARENS.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption'])).split()).strip(' :,*')))
+
+    if not any(mixed(n) for n in nodes if '[' not in n[0]):
+        return None
+    operating = [l for l in region if l['tag'].startswith('OperatingLeaseLiabilit') and value_of(l)]
+    finance = [l for l in region if l['tag'].startswith('FinanceLeaseLiabilit')]
+    if stated is None or not operating:
+        return None
+    lease_sum = sum(value_of(l) for l in operating) + sum(value_of(l) or D(0) for l in finance)
+    if not all(mixed(n) or n[1] == lease_sum or n[0].startswith('FinanceLeaseLiabilit') for n in nodes):
+        return None
+    covered = {l['ln'] for l in operating + finance}
+    why = 'X270: the face prints finance leases inside lines that also hold operating leases; the finance lease total the filing states'
+    return [('FinanceLeaseLiability', stated, 'NOTE', why)], covered
 
 
 def structural_borrowing(l):

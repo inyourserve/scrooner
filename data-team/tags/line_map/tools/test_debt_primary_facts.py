@@ -481,6 +481,39 @@ def test_selected_financial_data_is_never_the_balance_sheet():
     assert face_caption.balance_sheet(face_caption.tables_of(selected + face), values) == [1]
 
 
+# the face prints 'Finance lease liabilities' twice (current 31 | 122, non-current - | 31): each line takes its own row
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('TRVI24', '2023-12-31', '153000'), ('TRVI24', '2024-12-31', '31000'), ('STAA24', '2023-12-31', '207000'),
+    # Moderna's 2018 column prints a dash for finance leases (the 37,718 is the ASC 842 adoption figure) and 'Lease financing obligation'
+    ('MRNA19', '2018-12-31', '33489000'), ('MRNA19', '2019-12-31', '38689000'),
+    # Corebridge's debt total 12,392 includes the 1,938 of consolidated investment entities printed beside it
+    ('CRBD24', '2024-12-31', '12392000000'), ('CRBD24', '2023-12-31', '11872000000'),
+    # Watsco prints finance leases only inside lines that hold operating leases too: the lease note's finance total
+    ('WSO25', '2025-12-31', '15912000'), ('WSO25', '2024-12-31', '21770000'),
+])
+def test_read_captions_serve_the_printed_debt(name, end, total):
+    r = _columns(name)[end]
+    assert D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+
+
+def test_mixed_lease_lines_without_a_stated_finance_total_stay_held():
+    f = dict(FX['WSO25'])
+    f['vals'] = '~'.join(x for x in f['vals'].split('~') if not x.startswith('FinanceLeaseLiability|'))
+    r = _row_of(f, '2025-12-31')
+    assert r['value'] == '' and r['flags'].startswith('face_caption_unclear'), (r['value'], r['flags'])
+
+
+def test_two_lines_with_one_label_take_two_rows_only_where_the_face_prints_two():
+    two = ('<table><tr><td>Finance lease liabilities</td><td>31</td><td>122</td></tr><tr><td>Term loan</td><td>7</td><td>9</td></tr>'
+           '<tr><td>Finance lease liabilities</td><td>—</td><td>31</td></tr><tr><td>Total liabilities</td><td>999</td><td>888</td></tr></table>')
+    lines = [dict(lb='Finance lease liabilities', vals=['31000', '122000']), dict(lb='Finance lease liabilities', vals=['31000'])]
+    values = ['31000', '122000', '999000']
+    rows = lambda html: [[hit[0] for _, hit in found] for _, found in face_caption.read_lines([('u', face_caption.tables_of(html), [])], values, lines)]
+    assert rows(two) == [['0:0'], ['0:2']]
+    one = '<table><tr><td>Finance lease liabilities</td><td>31</td><td>122</td></tr><tr><td>Total liabilities</td><td>999</td><td>888</td></tr></table>'
+    assert rows(one) == [['0:0'], ['0:0']]
+
+
 def test_one_printed_row_counts_once_whatever_claims_it(monkeypatch):
     row = dict(row='1:2', printed_caption='Other long-term funding', header='')
     monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {('a', 'OtherLongTermDebt'): row, ('a', 'LongTermDebt'): row})

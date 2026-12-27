@@ -28,8 +28,7 @@ def shard(filings, spec):
 def read_one(c, agent, cache):
     docs = face_caption.read_filing(c, agent, cache)
     rows, unread = [], []
-    for line in c['lines']:
-        found = face_caption.printed_lines(docs, c['values'], line)
+    for line, found in face_caption.read_lines(docs, c['values'], c['lines']):
         rows += [[c['a'], c['cik'], line['tag'], h[1], h[2], h[0], h[3], url] for url, h in found]
         if not found:
             unread.append([c['a'], line['tag']])

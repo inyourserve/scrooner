@@ -90,10 +90,12 @@ def balance_sheet(tables, values):
         abs(i - best) <= 3 or any(face_dash.norm(c).startswith('totalliabilities') for c, _, _, _ in tables[i])))]
 
 
-def printed_line(tables, chosen, line):
-    """(row id, caption, header, row text) of the face row that prints the line's figure, or None."""
+def printed_line(tables, chosen, line, taken=()):
+    """(row id, caption, header, row text) of the face row that prints the line's figure, or None. `taken`: rows already given to
+    another balance sheet line with the same label (current and non-current 'Finance lease liabilities' are two rows)."""
     hits = [(f'{i}:{j}', caption, header, text) for i in chosen for j, (caption, figures, header, text) in enumerate(tables[i])
-            if any(total_debt.carries(figures, v) for v in line['vals'])]
+            if f'{i}:{j}' not in taken and (any(total_debt.carries(figures, v) for v in line['vals']) if line['vals']
+                                             else face_dash.norm(caption) == face_dash.norm(line['lb']))]   # no figure known: the caption alone
     # a subtotal is never the claimed line unless the line is one (LKFN prior-year 'Total borrowings'; IBRX total current liabilities)
     if not face_dash.norm(line['lb']).startswith('total'):
         hits = [h for h in hits if not face_dash.norm(h[1]).startswith('total') or total_debt.printed_borrowing(h[1])]
@@ -103,22 +105,43 @@ def printed_line(tables, chosen, line):
     same = [h for h in hits if face_dash.norm(h[1]) == face_dash.norm(line['lb'])]
     if same:
         return same[0]
+    if not line['vals'] and len(hits) > 1:
+        return None
     verdicts = {total_debt.printed_borrowing(h[1], h[2]) for h in hits}
     return hits[0] if len(verdicts) == 1 else None
 
 
-def printed_lines(docs, values, line):
+def read_lines(docs, values, lines):
+    """[(line, [(url, hit)])] in the balance sheet's order. Two lines with one label take two rows where the face prints the caption
+    twice (current and non-current 'Finance lease liabilities'); where it prints it once they share it (the old and the new element
+    of one balance)."""
+    out, taken = [], {}
+    for line in lines:
+        rows = taken.setdefault(face_dash.norm(line['lb']), {})
+        found = printed_lines(docs, values, line)
+        shared = {rows[url, hit[0]] for url, hit in found if (url, hit[0]) in rows}
+        if shared:
+            other = printed_lines(docs, values, line, rows)
+            if other and all(face_dash.norm(hit[1]) in shared for _, hit in other):
+                found = other
+        rows.update({(url, hit[0]): face_dash.norm(hit[1]) for url, hit in found})
+        out.append((line, found))
+    return out
+
+
+def printed_lines(docs, values, line, taken=()):
     """[(url, hit)]: the face row of the line, then one for each figure that row does not print (EFC 2019 prints 2018 on its
     own statement)."""
     out, left = [], list(line['vals'])
     for wanted in [line] + [dict(line, vals=[v]) for v in line['vals']]:
-        if not left or (wanted is not line and wanted['vals'][0] not in left):
+        if wanted is not line and (not left or wanted['vals'][0] not in left):
             continue
         for url, tables, _ in docs:
             chosen = balance_sheet(tables, values)
+            used = {row for u, row in taken if u == url}
             # not on the face: a prior year on its own statement (EFC), any table that totals liabilities
-            found = printed_line(tables, chosen, wanted) or printed_line(tables, [i for i, rows in enumerate(tables) if i not in chosen and not not_the_face(rows) and any(
-                face_dash.norm(c).startswith('totalliabilities') for c, _, _, _ in rows)], wanted)
+            found = printed_line(tables, chosen, wanted, used) or printed_line(tables, [i for i, rows in enumerate(tables) if i not in chosen and not not_the_face(rows) and any(
+                face_dash.norm(c).startswith('totalliabilities') for c, _, _, _ in rows)], wanted, used)
             if found:
                 figures = total_debt.row_figures(found[3])
                 out.append((url, found))
@@ -188,8 +211,7 @@ def main(held, out, cache):
         except Exception as e:
             unread.append((c['a'], type(e).__name__))
             continue
-        for line in c['lines']:
-            found = printed_lines(docs, c['values'], line)
+        for line, found in read_lines(docs, c['values'], c['lines']):
             rows += [[c['a'], c['cik'], line['tag'], h[1], h[2], h[0], h[3], url] for url, h in found]
             if not found:
                 unread.append((c['a'], line['tag']))
