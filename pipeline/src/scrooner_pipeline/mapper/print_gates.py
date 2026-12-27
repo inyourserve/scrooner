@@ -12,14 +12,18 @@ import psycopg
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
+    CAPEX_NET_OF_DISPOSALS,
+    CAPEX_PURCHASE_ELEMENTS,
     NO_REVENUE_LINE,
     NOT_RESOLVED,
     TOTAL_FAILS_FOOTING,
     authoritative_print,
     calc_fails,
+    capex_net_of_disposals,
     period_signs,
     printed_revenue,
     revenue_from_expense,
+    separate_purchase_amount,
     ties_balance_identity,
     total_fails_footing,
 )
@@ -339,6 +343,111 @@ def _unfooted_totals(
     return {i: verdict[key] for i, key in wanted.items() if key in verdict}
 
 
+CAPEX_CONCEPTS = {"capex", "capex_resolved"}
+
+
+def capex_net_verdicts(
+    conn: psycopg.Connection, cells: list[dict], periods: dict
+) -> dict[int, tuple[str, dict | None]]:
+    """X272. cell index -> (why, replacement) for capex cells whose source line nets property sales against purchases.
+    replacement: the fields to serve instead (a purchase amount the same filing prints apart), or None: the cell holds.
+    A cell whose filing is not in the FSN store, or whose element is on no cash-flow face line, has no caption to judge
+    and is left alone. cells: dicts with source_fact_ids / source_value_ids and period_id. Four batched reads at most."""
+    fact_ids = sorted({i for c in cells for i in c.get("source_fact_ids") or []})
+    value_ids = sorted({i for c in cells for i in c.get("source_value_ids") or []})
+    facts, values = {}, {}
+    if fact_ids:
+        for i, acc, tag in conn.execute(
+            """
+            select f.id, g.accession_number, k.tag from core.fact f
+              join core.filing g on g.id = f.filing_id join core.concept k on k.id = f.concept_id
+             where f.id = any(%s)
+            """,
+            (fact_ids,),
+        ).fetchall():
+            facts[i] = (acc, tag)
+    if value_ids:
+        for i, acc, tag in conn.execute(
+            """
+            select v.id, f.accession, t.tag from fsn.value v
+              join fsn.filing f on f.id = v.filing_id join fsn.tag t on t.id = v.tag_id
+             where v.id = any(%s)
+            """,
+            (value_ids,),
+        ).fetchall():
+            values[i] = (acc, tag)
+    sources = [
+        [facts[i] for i in c.get("source_fact_ids") or [] if i in facts]
+        + [values[i] for i in c.get("source_value_ids") or [] if i in values]
+        for c in cells
+    ]
+    accessions = sorted({acc for s in sources for acc, _ in s})
+    if not accessions:
+        return {}
+    captions: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for acc, tag, label in conn.execute(
+        """
+        select f.accession, t.tag, l.plabel from fsn.filing f
+          join fsn.line l on l.filing_id = f.id and l.stmt = 'CF' and not l.inpth
+          join fsn.tag t on t.id = l.tag_id
+         where f.accession = any(%s) and t.tag = any(%s)
+        """,
+        (accessions, sorted({tag for s in sources for _, tag in s})),
+    ).fetchall():
+        captions[(acc, tag)].add(label or "")
+    # a source is a net line when every face caption of its element in that filing nets the two sides
+    net = {
+        k
+        for k, labels in captions.items()
+        if all(capex_net_of_disposals(x) for x in labels)
+    }
+    hit = {i: [k for k in s if k in net] for i, s in enumerate(sources)}
+    hit = {i: keys for i, keys in hit.items() if keys}
+    if not hit:
+        return {}
+    printed: dict[str, list[tuple]] = defaultdict(list)
+    for acc, tag, value_id, value, ddate, qtrs, label in conn.execute(
+        # tag_id + 0 keeps fsn.line off its tag index (the purchase elements are on millions of lines)
+        """
+        select distinct f.accession, t.tag, v.id, v.value, v.ddate, v.qtrs, l.plabel
+          from fsn.filing f
+          join fsn.tag t on t.tag = any(%s)
+          join fsn.value v on v.filing_id = f.id and v.tag_id = t.id and v.dim_id = 0 and v.iprx = 0
+                          and coalesce(v.coreg, '') = '' and v.value is not null
+          join fsn.line l on l.filing_id = f.id and l.tag_id + 0 = t.id
+         where f.accession = any(%s)
+        """,
+        (list(CAPEX_PURCHASE_ELEMENTS), sorted({k[0] for v in hit.values() for k in v})),
+    ).fetchall():
+        printed[acc].append((tag, value_id, value, ddate, qtrs, label or ""))
+    out: dict[int, tuple[str, dict | None]] = {}
+    for i, keys in hit.items():
+        acc, tag = keys[0]
+        why = f"the cash flow line of {acc} reads '{sorted(captions[(acc, tag)])[0]}'"
+        replacement = None
+        # a sum that includes a net line is never rebuilt here: it holds
+        if len(sources[i]) == 1:
+            start, end, _ = periods[cells[i]["period_id"]]
+            qtrs = round(((end - start).days + 1) / 91.31) if start else 0
+            rows = [
+                r
+                for r in printed[acc]
+                if r[0] != tag and r[4] == qtrs and fsn_end_matches(r[3], end)
+            ]
+            found = separate_purchase_amount((r[0], r[2], r[5]) for r in rows)
+            if found:
+                replacement = {
+                    "value": found[1],
+                    "value_source": "fsn_xbrl",
+                    "source_fact_ids": [],
+                    "source_value_ids": [
+                        min(r[1] for r in rows if (r[0], r[2]) == found)
+                    ],
+                }
+        out[i] = (why, replacement)
+    return out
+
+
 def apply_print_gates(
     conn: psycopg.Connection,
     company_id: int,
@@ -374,6 +483,16 @@ def apply_print_gates(
                 source_fact_ids=[],
                 source_value_ids=ids,
             )
+    capex = [i for i, n in enumerate(base) if n in CAPEX_CONCEPTS]
+    for k, (why, replacement) in capex_net_verdicts(
+        conn, [cells[i] for i in capex], periods
+    ).items():
+        if replacement:  # the same filing prints the purchase amount apart: serve it
+            cells[capex[k]].update(replacement)
+            stats["capex_net_reserved"] = stats.get("capex_net_reserved", 0) + 1
+        else:
+            refused[capex[k]] = (CAPEX_NET_OF_DISPOSALS, why)
+            stats["capex_net_held"] = stats.get("capex_net_held", 0) + 1
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
         for i, n in enumerate(base)

@@ -41,6 +41,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS, capex_net_of_disposals  # noqa: E402  (X272)
 from scrooner_pipeline.mapper.cell_rules import names_capex_asset  # noqa: E402  (one label test for both paths, X241)
 
 
@@ -276,8 +277,11 @@ def evaluate(cik, ddate, q, f):
     og_acq = []  # oil and gas property acquisition lines: perimeter question, the cell holds
     maint = []  # capitalized turnaround / major-maintenance lines: definition question, the cell holds
     other_capex = 0
+    net_of_disposals = []  # X272: investing lines that net property sales against purchases; never capex
     if op_i is not None and inv_i is not None and inv_i > op_i:
         block = rows[op_i + 1:inv_i + 1]
+        net_of_disposals = [{"tag": r["tag"], "label": r["plabel"]} for r in block
+                            if r["tag"] in vals and dec(vals[r["tag"]]) and capex_net_of_disposals(r["plabel"])]
         for k, r in enumerate(block, start=op_i + 1):
             t, lab = r["tag"], r["plabel"]
             if CAPEX_OTHER.search(t):
@@ -341,6 +345,7 @@ def evaluate(cik, ddate, q, f):
                 continue
             disc = (disc_inv_i is not None and cont_inv_i is not None and cont_inv_i < k <= disc_inv_i) or bool(re.search(r"discontinued", lab, re.I))
             lines.append({"tag": t, "label": lab, "nature": capex_nature(t, lab), "disc": disc, "value": abs(v), "raw": v, "negating": r["negating"], "custom": r["custom"]})
+        lines = [x for x in lines if not capex_net_of_disposals(x["label"])]
         # DIRECTION AS PRINTED (Verifier R1, BWA/ON/AXS): a member counts only if it is a cash OUTFLOW
         # in the filer's own investing section. Printed signs (FSN negating) are trusted only where
         # that section adds up to the filer's investing total with them (93% of filings); if exactly
@@ -382,7 +387,7 @@ def evaluate(cik, ddate, q, f):
         lines = kept
         for x in lines:
             x["raw"] = str(x["raw"])
-    if lines or other_capex or og_acq:
+    if lines or other_capex or og_acq or net_of_disposals:
         n_ppe = [x for x in lines if not x["disc"] and x["nature"] in ("ppe", "ppe_with_intangibles")]
         if any(x["nature"] == "ppe_with_intangibles" for x in lines):
             summ["capex_flag_ppe_line_includes_intangibles"] += 1
@@ -403,7 +408,11 @@ def evaluate(cik, ddate, q, f):
         # improvements and construction in progress ARE capex; oil and gas property and acreage
         # acquisitions are NOT (acquisitions): excluded with a recorded reason, never a hold.
         exclusion_note = "og_property_acquisitions_excluded" if og_acq else None
-        if sign_unresolved:
+        # X272: a PP&E purchase printed on its own line still serves; without one the netted line leaves capex unknown
+        net_hold = bool(net_of_disposals) and not n_ppe
+        if net_hold:
+            interim, reason = None, CAPEX_NET_OF_DISPOSALS
+        elif sign_unresolved:
             interim, reason = None, "capex_sign_unresolved"
         elif unnamed:
             interim, reason = None, "capex_line_names_no_asset"  # never published on a member that names no asset
@@ -418,8 +427,9 @@ def evaluate(cik, ddate, q, f):
         pv = prod[(cik, "capex_resolved")].get((end, q))
         c = dict(cell, family="capex", lines=lines, skipped_lines=skipped, og_property_acquisitions=og_acq, maintenance_lines=maint, sign_basis=sign_basis, cases=cases, net_sibling=net_sibling, other_capex_lines=other_capex,
                  cfo_perimeter="total" if cfo_total else "continuing",
-                 variant_narrow=str(narrow) if not net_sibling and (n_ppe or n_net) else None,
-                 variant_ruling=str(ruling) if not net_sibling and (n_ppe or n_net or leased or soft) else None,
+                 net_of_disposals_lines=net_of_disposals,
+                 variant_narrow=str(narrow) if not net_hold and not net_sibling and (n_ppe or n_net) else None,
+                 variant_ruling=str(ruling) if not net_hold and not net_sibling and (n_ppe or n_net or leased or soft) else None,
                  interim=str(interim) if interim is not None else None, interim_reason=reason, exclusion_note=exclusion_note,
                  prod_value=str(pv) if pv is not None else None)
         out.append(c)
@@ -429,7 +439,7 @@ def evaluate(cik, ddate, q, f):
             per_company[f["ticker"]][f"capex_{cs}"] += 1
             if len(examples[f"capex_{cs}"]) < 400:
                 examples[f"capex_{cs}"].append(c)
-        if cases and not net_sibling:
+        if cases and not net_sibling and not net_hold:
             summ["capex_variants_differ"] += 1
             if pv is not None:
                 tol = runit([narrow, ruling]) or 1

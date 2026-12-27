@@ -1,4 +1,4 @@
-"""Two rules on what a filing print may serve (X262). Pure; the DB side is mapper/print_gates.py.
+"""Rules on what a filing print may serve (X262, X272). Pure; the DB side is mapper/print_gates.py.
 
 1. Revenue never comes from an expense element or an expense calc branch (4075: 'Total operating expenses' served as the
    revenue of a company whose 10-K says it generated no revenues).
@@ -35,6 +35,57 @@ _HEADER = re.compile(
 _MEZZANINE = re.compile(
     r"^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*(CarryingAmount|Value)\w*)$"
 )
+
+# X272 (2026-12-27): capex net of disposals. A printed line that nets a sale of property and equipment against its
+# purchase is never capex. Judged from the filing's own caption, never from the element the line is tagged with (NXT
+# FY2017: 'Proceeds from sale / purchase of property & equipment, net', tagged PaymentsToAcquirePropertyPlantAndEquipment).
+CAPEX_NET_OF_DISPOSALS = "capex_net_of_disposals"
+# the elements that state a gross purchase; a second printed amount of the same filing is taken from one of these
+CAPEX_PURCHASE_ELEMENTS = (
+    "PaymentsToAcquirePropertyPlantAndEquipment",
+    "PaymentsToAcquireProductiveAssets",
+)
+_PPE_ASSET = re.compile(
+    r"propert(y|ies)|\bplants?\b|equipment|\bp ?& ?e\b|\bppe\b|(fixed|capital|productive) assets?|capital expenditures?|premises"
+)
+_PURCHASE = re.compile(
+    r"purchas|acqui(re|red|res|ring|sition)|addition|expenditure|invest(ment|ments|ed|ing)? in\b|payments? (for|to)\b"
+)
+_DISPOSAL = re.compile(r"\bsales?\b|\bsold\b|dispos(al|als|ed|ition|itions)\b|divest|\bproceeds\b")
+# 'Premises and equipment, net of disposals' names no purchase, but netting a disposal off says there is one
+_NETTED = re.compile(r"\bnet of (the )?(proceeds|dispos|sales?\b)")
+# words that look like a disposal or a purchase and are neither
+_NOT_A_SIDE = re.compile(
+    r"(held|available)[ -]for[ -](re)?sale|(for|to) (re)?sale\b|\bfor resale|to be sold|point[ -]of[ -]sale|sales[ -]type leases?|"
+    r"cost of sales|sales tax(es)?|sales (equipment|offices?|and marketing)|"
+    r"(subject to|under|pending) (a )?sale[ -]?(and[ -])?lease[ -]?backs?|"
+    r"proceeds (from|of) (the )?(\w+ )?(borrowings?|debt|loans?|notes?|issuance|financing|grants?)|"
+    r"acquired (in|through|under|by|from)\b|\bof (previously |newly )?acquired|cash acquired"
+)
+
+
+def capex_net_of_disposals(caption: str | None) -> bool:
+    """True when one printed caption covers both a sale/disposal/proceeds and a purchase/acquisition/addition of
+    property and equipment (X272). No caption is no evidence: False."""
+    text = _NOT_A_SIDE.sub(" ", " ".join((caption or "").lower().split()))
+    bought = _PURCHASE.search(text) or _NETTED.search(text)
+    return bool(_PPE_ASSET.search(text) and bought and _DISPOSAL.search(text))
+
+
+def separate_purchase_amount(
+    candidates: Iterable[tuple[str, Decimal, str]],
+) -> tuple[str, Decimal] | None:
+    """The purchase amount a filing prints apart from its combined net line (X272): from (element, value, caption) of
+    its undimensioned printed purchase figures for the cell's period. A combined or disposal caption never counts, and
+    two different amounts are not chosen between. None: the cell holds."""
+    good = [
+        (tag, value)
+        for tag, value, caption in candidates
+        if tag in CAPEX_PURCHASE_ELEMENTS
+        and value > 0
+        and not _DISPOSAL.search(_NOT_A_SIDE.sub(" ", (caption or "").lower()))
+    ]
+    return good[0] if good and len({v for _, v in good}) == 1 else None
 
 
 def revenue_from_expense(tag: str, arcs: Mapping[tuple[str, str], Decimal]) -> bool:

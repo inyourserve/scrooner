@@ -18,6 +18,11 @@ def _cell_rules():
     from scrooner_pipeline.mapper import cell_rules
     return cell_rules
 
+def _print_rules():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'pipeline', 'src'))
+    from scrooner_pipeline.common import print_rules
+    return print_rules
+
 TOTAL = re.compile(r'^NetCashProvidedByUsedIn(Operating|Investing|Financing)Activities(ContinuingOperations|DiscontinuedOperations)?$')
 SEC = {'Operating': 'O', 'Investing': 'I', 'Financing': 'F'}
 
@@ -252,6 +257,16 @@ def resolve_cf(f, notes):
         buys = [l for l in buys if inv_weight(arcs, l['tag']) is not None or capex_amount(arcs, l) != base]
     mem += buys
     mem = [l for l in mem if not (CAPEX_FOR_ACQ.search(l['lb'] or '') or (CAPEX_RE_TAG.search(l['tag']) and CAPEX_RE_ACQ.search(l['lb'] or '') and not CAPEX_RE_KEEP.search(l['lb'] or '')))]   # X189
+    # X272 (NXT FY2017 'Proceeds from sale / purchase of property & equipment, net' served as capex): a line that nets
+    # property sales against purchases is never capex, whatever its element. A PP&E purchase printed on a line of its own
+    # still serves; else the purchase amount the filing prints apart in a note; else the cell holds.
+    pr = _print_rules()
+    net = [l for l in inv if pr.capex_net_of_disposals(l['lb'])]
+    mem = [l for l in mem if l not in net]
+    net_hold = bool(net) and not any(l['tag'] in CORE_PPE for l in mem)
+    apart = None
+    if net_hold:
+        apart = pr.separate_purchase_amount((t, v, '') for t, v in note(list(pr.CAPEX_PURCHASE_ELEMENTS)) if t not in {l['tag'] for l in net})
     mixed = [l for l in inv if CAPEX_INV_RE.search(l['lb'] or '')]
     ti_mixed = [l for l in inv if CAPEX_TI.search(l['lb'] or '') and (CAPEX_TI_NOT.search(l['lb']) or CAPEX_TI_NOT.search(l['tag']))]
     lease_mix = [l for l in inv if CAPEX_LEASE_MIX.search(l['lb'] or '')]
@@ -262,7 +277,12 @@ def resolve_cf(f, notes):
     inside = {c for p in mt for c in below(arcs, p)}   # X187: parts of a member total, at any calc depth
     mem = [l for l in mem if l['tag'] not in inside]
     cmb = [l for l in mem if re.search(r'(?i)\band (other )?investments\b', l['lb'] or '')]
-    if mixed:
+    if apart:
+        put('capex', 'mapped', apart[0], apart[1], f'{apart[0]}={apart[1]} [NOTE]',
+            f"the investing section prints '{net[0]['lb']}' (sales netted against purchases); the purchase amount the filing prints apart (X272)")
+    elif net_hold:
+        put('capex', 'combined', '+'.join(l['tag'] for l in net), None, fmt(net), f"CF investing prints '{net[0]['lb']}': property and equipment sales netted against purchases, and no purchase amount is printed apart (X272)", flags=pr.CAPEX_NET_OF_DISPOSALS)
+    elif mixed:
         put('capex', 'combined', '+'.join(l['tag'] for l in mixed), None, fmt(mixed), f"CF investing prints '{mixed[0]['lb']}': investment real estate and equipment in one line; ruling pending (combined_investment_re)", flags='combined_investment_re')
     elif lease_mix:
         put('capex', 'combined', '+'.join(l['tag'] for l in lease_mix), None, fmt(lease_mix), f"CF investing prints '{lease_mix[0]['lb']}': leasing costs (not capex) and capital expenditures in one line: combined", flags='combined_leasing_costs')
