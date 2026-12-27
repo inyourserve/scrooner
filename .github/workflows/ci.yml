@@ -152,6 +152,8 @@ jobs:
                  data-team/tags/line_map/tools data-team/tags/library data-team/tags/exam/tools"
           uvx ruff check --select E9,F63,F7,F82,F811 --config 'lint.dummy-variable-rgx="^_$"' $paths
           python3 scripts/ci/check_dup_module_names.py $paths
+          # one SEC budget: no sec.gov fetch outside common/sec_rate.py (own path list: every Python tree)
+          python3 scripts/ci/check_sec_fetch_limiter.py pipeline data-team scripts mind apps .github/scripts doc
 
   # The Django cockpit and Reviewer Desk (apps/admin). Desk data uses the test SQLite `default`; the warehouse queries
   # run as real SQL in tests/test_review_warehouse_pg.py, which creates a throwaway database next to
