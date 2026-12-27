@@ -235,3 +235,34 @@ def test_recalc_usd_guard_rolls_back_a_dry_run_and_writes_only_the_listed_compan
         assert _values(conn, cad)["gross_margin"][0] == Decimal(7909000000)
         for cid in (usd, other):
             assert all(v is not None for v, _ in _values(conn, cid).values())
+
+
+@pytest.mark.parametrize(
+    "unit,authoritative,proven",
+    [
+        ("eur", True, False),
+        ("cny/shares", True, False),
+        ("eur", False, True),
+        ("eur/usd", True, True),
+        ("bbl", True, True),
+    ],
+)
+def test_the_company_proof_reads_authoritative_units(
+    isolated_database_url, unit, authoritative, proven
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        _, _, usd = _build(conn)
+        unit_id = conn.execute(
+            "insert into core.unit (unit_name) values (%s) "
+            "on conflict (unit_name) do update set unit_name = excluded.unit_name returning id",
+            (unit,),
+        ).fetchone()[0]
+        # one more fact of the same company, not an input of any metric
+        conn.execute(
+            "insert into core.fact (company_id, concept_id, unit_id, period_id, filing_id, raw_object_id, value, "
+            "is_derived, is_authoritative) select company_id, concept_id, %s, period_id, filing_id, raw_object_id, 2, "
+            "false, %s from core.fact where company_id = %s limit 1",
+            (unit_id, authoritative, usd),
+        )
+        assert usd_guard._usd_only(conn, [usd]) == ({usd} if proven else set())
+        conn.rollback()

@@ -46,6 +46,16 @@ class _Cursor:
             self.rows = [
                 (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
             ]
+        elif "select distinct f.company_id from core.fact f" in sql:
+            self.rows = [
+                (cid,)
+                for cid in params["ids"]
+                if any(
+                    u.partition("/")[0].upper() in params["foreign"]
+                    and u.partition("/")[2].upper() not in params["currencies"]
+                    for u in c.facts.get(cid, ())
+                )
+            ]
         elif "with other as materialized" in sql:
             self.rows = [
                 (cid, any(u and not u.startswith("usd") for r in rows for u in r[3:]))
@@ -83,10 +93,11 @@ class _Cursor:
 
 
 class _Conn:
-    def __init__(self, fsn=None, core=None, sources=None, inputs=None):
+    def __init__(self, fsn=None, core=None, sources=None, inputs=None, facts=None):
         self.fsn, self.core, self.log = fsn or {}, core or {}, []
         self.sources = sources or {}
         self.inputs = inputs or {}
+        self.facts = facts or {}  # units of the authoritative core.fact rows
 
     def cursor(self):
         return _Cursor(self)
@@ -323,11 +334,12 @@ def test_one_currency_is_not_mixed(company, currency, rows):
     assert _held(conn) == {}
 
 
-def _guard(company, currency, rows, inputs=()):
+def _guard(company, currency, rows, inputs=(), facts=()):
     conn = _Conn(
         fsn={company: currency},
         sources={company: rows},
         inputs={company: list(inputs)},
+        facts={company: list(facts)},
     )
     usd_guard.enforce(conn, company)
     return _held(conn)
@@ -494,3 +506,88 @@ def test_a_source_id_that_names_no_fact_is_traced(prior, expected):
     if prior:
         inputs.append(_input("revenue", prior, end=date(2024, 12, 31)))
     assert _guard(CAD_CO, "CAD", rows, inputs) == expected
+
+
+@pytest.mark.parametrize(
+    "facts,held",
+    [
+        (("usd", "shares", "usd/shares", "bbl", "usd/bbl", "eur/usd", "usn"), {}),
+        (("usd", "eur"), {UNPROVEN: [1, 2]}),
+        (("usd", "cny/shares"), {UNPROVEN: [1, 2]}),
+    ],
+    ids=["dollars-only", "foreign-amount", "foreign-per-share"],
+)
+def test_a_foreign_unit_in_any_authoritative_fact_ends_the_company_proof(facts, held):
+    inputs = [_input("cfo", "usd"), _input("capex", "usd")]  # every input is USD
+    rows = _sources((1, "fcf_growth_yoy"), (2, "ebitda"))  # a ratio and an amount
+    assert _guard(USD_CO, "USD", rows, inputs, facts) == held
+
+
+def test_three_letters_alone_are_not_a_currency():
+    assert usd_guard.fact_currency("bbl") is None
+    assert usd_guard.fact_currency("day/shares") is None
+    assert usd_guard.fact_currency("rmb") == "RMB"
+
+
+@pytest.mark.parametrize(
+    "company,currency,units,expected",
+    [
+        (USD_CO, "USD", ("usd", "usd"), {}),
+        (USD_CO, "USD", ("usd", "eur"), {MIXED: [1]}),
+        (
+            USD_CO,
+            "USD",
+            ("cny", "cny"),
+            {"not yet verified: printed_currency_mismatch": [1]},
+        ),
+        (USD_CO, "USD", ("usd", None), {UNPROVEN: [1]}),
+        (CAD_CO, "CAD", ("cad", "usd"), {MIXED: [1]}),
+        # left to the non_usd_reporting blank
+        (CAD_CO, "CAD", ("cad", "cad"), {}),
+        (CAD_CO, "CAD", ("cad", None), {}),
+    ],
+)
+def test_an_amount_without_lineage_takes_the_same_test(
+    company, currency, units, expected
+):
+    inputs = [_input(name, unit) for name, unit in zip(("cfo", "capex"), units)]
+    facts = ("usd", "eur")  # no company proof
+    assert _guard(company, currency, _sources((1, "fcf")), inputs, facts) == expected
+
+
+def test_a_ttm_amount_is_traced_over_four_quarters():
+    quarters = [date(2025, m, 28) for m in (3, 6, 9, 12)]
+    inputs = [
+        _input(name, "usd", end=end, fp=f"Q{n}")
+        for n, end in enumerate(quarters, 1)
+        for name in (
+            "operating_income_resolved",
+            "depreciation_and_amortization_resolved",
+        )
+    ]
+    rows = [(1, "ebitda", quarters[-1], "TTM", None, None)]
+    assert _guard(USD_CO, "USD", rows, inputs, ("eur",)) == {}
+    assert _guard(USD_CO, "USD", rows, inputs[2:], ("eur",)) == {UNPROVEN: [1]}
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "ar_change_reconciliation_gap",
+        "inventory_change_reconciliation_gap",
+        "ap_change_reconciliation_gap",
+    ],
+)
+def test_a_reconciliation_gap_is_traced_over_two_balance_sheets(metric):
+    line = metric.split("_")[0]
+    balance = {"ar": "accounts_receivable", "ap": "accounts_payable"}.get(line, line)
+    inputs = [
+        _input(balance, "usd"),
+        _input(balance, "usd", end=date(2024, 12, 31)),
+        _input(f"cf_{line}_change", "usd"),
+    ]
+    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, ("eur",)) == {}
+    inputs[1] = _input(balance, "eur", end=date(2024, 12, 31))
+    assert _guard(USD_CO, "USD", _sources((1, metric)), inputs, ("eur",)) == {
+        MIXED: [1]
+    }

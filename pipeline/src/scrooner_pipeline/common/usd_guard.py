@@ -12,12 +12,14 @@ Inputs in two currencies (X269): every reporter's derived value whose inputs mix
 still have a period whose figure is only in another currency (a convenience translation beside a CNY statement: MLGO FY2021,
 SJ FY2019); an amount or price ratio computed from it is held with `printed_currency_mismatch`.
 
-A ratio with no source_fact_ids, or with an id that no longer names a core.fact row, is traced to its inputs in analytics.canonical_fact (source_fact_ids, else
-source_value_ids; the base and `_resolved` rows together, which one a calculator read is not recorded) over the periods the
-formula reads (_TRACE), the USD price added for a price ratio. Two currencies seen: `mixed_currency_inputs`, also across the
-periods of a growth ratio. The trace fails (an input not found or without a source): `input_currency_unproven`. There is no
-exemption list. One case is proven without the trace: a USD reporter with no input in any other currency in its whole
-canonical_fact. A non-USD reporter gets no such pass. Share and pure units carry no currency.
+A derived value (ratio or amount) with no source_fact_ids, or with an id that no longer names a core.fact row, is traced
+to its inputs in analytics.canonical_fact (source_fact_ids, else source_value_ids; the base and `_resolved` rows together,
+which one a calculator read is not recorded) over the periods the formula reads (_TRACE), the USD price added for a price
+ratio. Two currencies seen: `mixed_currency_inputs`, also across the periods of a growth ratio. The trace fails (an input
+not found or without a source): `input_currency_unproven`. There is no exemption list. One case is proven without the
+trace: a USD reporter with no monetary unit other than the US dollar in any authoritative core.fact row, and no input in
+another currency in its whole canonical_fact. A non-USD reporter gets no such pass; its amounts with no second currency
+are left to the `non_usd_reporting` blank. Share and pure units carry no currency; only ISO 4217 codes are currencies.
 Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
 the unit "USN" (next-day US dollar, SMTK). For a non-USD reporter a copy in its reporting currency wins over the USD copy
 (NXT, CIK 1009922: Canadian-dollar statements also tagged USD).
@@ -158,6 +160,29 @@ join fsn.value f on f.id = s.value_id
 where cf.company_id = any(%(ids)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
 """
 
+# the companies of `ids` with an authoritative fact in a currency other than the US dollar: one grouped read per batch.
+# The unit ids as one array make it an index condition, so only the foreign-unit facts are read from the table. A rate
+# between two currencies ('eur/usd') is not an amount and does not count.
+FOREIGN_AUTHORITATIVE_SQL = """
+select distinct f.company_id from core.fact f
+where f.company_id = any(%(ids)s) and f.is_authoritative
+  and f.unit_id = any(array(
+      select id from core.unit
+      where upper(split_part(unit_name, '/', 1)) = any(%(foreign)s)
+        and upper(split_part(unit_name, '/', 2)) <> all(%(currencies)s)))
+"""
+
+# ISO 4217 codes (withdrawn ones filers still tag included, and "RMB"). Three letters alone do not make a currency:
+# core.unit also holds "bbl", "mcf", "day".
+CURRENCIES = frozenset(
+    """AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP
+    CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR
+    ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP
+    MRO MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD
+    SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYU UZS VED
+    VEF VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL""".split()
+)
+
 # units that are the US dollar under another code
 USD_UNITS = ("USD", "USN")
 
@@ -205,7 +230,7 @@ def fact_currency(
     currencies of the equal-valued copies in the same filing; `home`: a non-USD reporter's reporting currency. A copy in
     `home` wins, else a US dollar copy, and "USN" is USD."""
     code = rcur.currency_of_uom((unit or "").split("/")[0])
-    if code is None:
+    if code is None or code not in CURRENCIES:
         return None
     seen = {code, *(c.upper() for c in (copies or "").split(",") if c)}
     if home and home in seen:
@@ -218,12 +243,9 @@ def _price_metrics() -> frozenset[str]:
     return frozenset(m.metric_id for m in get_registry().values() if m.requires_price)
 
 
-def is_ratio(metric: str) -> bool:
-    """A derived metric that is not an amount and reads an amount (a metric the registry does not know counts)."""
-    m = get_registry().get(metric)
-    return metric not in CURRENCY_FREE_METRICS and (
-        m is None or m.value_type != "currency"
-    )
+def is_derived_from_amounts(metric: str) -> bool:
+    """The metric reads a filing amount: not share counts only, not share count x price."""
+    return metric not in CURRENCY_FREE_METRICS | USD_WITHOUT_FILING_AMOUNT
 
 
 def _base(name: str) -> str:
@@ -299,7 +321,18 @@ _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     + _at("y2", *_MARGIN),
     "piotroski_f_score": _at("y0", *_SCORE) + _at("y1", *_SCORE),
     "dividend_growth_streak_years": _at("all", "dividends_per_share"),
+    **{
+        f"{line}_change_reconciliation_gap": _at("y0", balance, f"cf_{line}_change")
+        + _at("y1", balance)
+        for line, balance in (
+            ("ar", "accounts_receivable"),
+            ("inventory", "inventory"),
+            ("ap", "accounts_payable"),
+        )
+    },
 }
+# a trailing-twelve-months row of a formula that is single-period on its FY and Q rows
+_TRACE_TTM = {"ebitda": _at("q4", *_EBITDA)}
 # names in a registry expression that are share counts or the price, never a filing amount
 _NO_CURRENCY_NAMES = frozenset({"shares_outstanding", "market_cap", "price"})
 _EXPANDS = {"ebitda": _EBITDA, "fcf": _FCF}
@@ -375,7 +408,8 @@ def _trace(
     metric: str, end: date, label: str, inputs: dict[str, list[_Input]]
 ) -> tuple[set[str], bool]:
     """(currencies of the metric's inputs, whether every input was found and read)."""
-    wanted = _inputs(metric)
+    wanted = _TRACE_TTM.get(metric) if label == "TTM" else None
+    wanted = wanted or _inputs(metric)
     found: set[str] = set()
     complete = bool(wanted)
     for concept, select in wanted:
@@ -425,7 +459,21 @@ def _company_inputs(
 
 
 def _usd_only(conn: Any, ids: list[int]) -> set[int]:
-    """The companies of `ids` with calculator inputs, none in a currency other than US dollars."""
+    """The companies of `ids` with no authoritative fact in another currency, and calculator inputs none of which is in
+    one."""
+    with conn.cursor() as cur:
+        cur.execute(
+            FOREIGN_AUTHORITATIVE_SQL,
+            {
+                "ids": ids,
+                "foreign": sorted(CURRENCIES - set(USD_UNITS)),
+                "currencies": sorted(CURRENCIES),
+            },
+        )
+        foreign = {row[0] for row in cur.fetchall()}
+    ids = [i for i in ids if i not in foreign]
+    if not ids:
+        return set()
     with conn.cursor() as cur:
         cur.execute(FOREIGN_SOURCE_SQL, {"ids": ids})
         flagged = dict(cur.fetchall())
@@ -482,9 +530,8 @@ def input_currency_holds(
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif cid not in non_usd and metric not in neutral and found - {"USD"}:
             hold(value_id, FOREIGN_INPUT_REASON, found)
-        elif value_id in broken and is_ratio(metric):
-            if cid not in non_usd or metric in neutral:
-                unlinked.append(value_id)
+        elif value_id in broken and is_derived_from_amounts(metric):
+            unlinked.append(value_id)
     usd = sorted({values[v][0] for v in unlinked} - set(non_usd))
     # a USD reporter with US dollar inputs only: nothing to trace, no second currency exists
     usd_only = _usd_only(conn, usd) if usd else set()
@@ -500,11 +547,18 @@ def input_currency_holds(
         cid, metric, end, label = values[value_id]
         found, complete = _trace(metric, end, label, inputs.get(cid, {}))
         found |= seen[value_id]
-        found |= {"USD"} if metric in _price_metrics() else set()
+        # a non-USD reporter's amounts and price metrics are blanked anyway: only two filing currencies are said here
+        blanked_anyway = cid in non_usd and metric not in neutral
+        if metric in _price_metrics() and not blanked_anyway:
+            found |= {"USD"}
         if len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
+        elif blanked_anyway:
+            continue
         elif not complete:
             hold(value_id, UNPROVEN_INPUTS_REASON, found)
+        elif metric not in neutral and found - {"USD"}:
+            hold(value_id, FOREIGN_INPUT_REASON, found)
     return holds
 
 
