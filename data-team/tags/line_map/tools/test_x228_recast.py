@@ -1650,3 +1650,24 @@ def test_x274_one_vintage_reads_a_second_name_of_the_total_and_plain_cash_with_n
     if short_tag == _AC:      # the plain-cash column states restricted cash: another total, held or the later pair
         restricted = facts + [_row('RestrictedCash', cut, cut, 7169, 1)]
         assert _x274_of(restricted, start, end, -2343, 'Q4')[0] is None
+
+
+@pytest.mark.parametrize('own,want', [
+    (-139239, D(-139239)),   # the quarter's own printed line is the one-filing difference
+    (4794, None),            # 1187 Q3 2025: the filer's own 3-month line says otherwise and does not tie: hold
+])
+def test_x274_a_stated_period_takes_the_difference_only_where_its_own_flows_add_to_it(own, want):
+    y, cut, start, end = date(2019, 1, 1), date(2019, 6, 30), date(2019, 7, 1), date(2019, 9, 30)
+    facts = _col(y, cut, 1, [(_INCL_R, 63817)], 147832, 211649) + _col(y, end, 2, [(_INCL_R, -75422)], 147832, 72410)
+    facts += _col(start, end, 2, [(_INCL_R, own)])
+    got = derived_vintage._x274(facts, start, end, D(own), None)
+    assert got[0] == want
+    assert want is not None or got[1] == 'cash_roll_tie_miss'
+
+
+def test_x274_balances_stated_off_the_cash_flow_statement_tie_a_figure():
+    y, end, o = date(2018, 1, 1), date(2018, 12, 31), date(2017, 12, 31)
+    def balance(day, value, filing):
+        return (_AC, day, day, D(value), filing, True, False, True, filing)
+    facts = [_row(_INCL_R, y, end, 2329), balance(o, 11707, 2), balance(end, 14036, 3)]
+    assert _x274_of(facts, y, end, 2329) == (D(2329), None)
