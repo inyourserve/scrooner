@@ -21,7 +21,16 @@ A company whose own first periodic filing is later than 2015-12-31 and for which
 review queue with reason `late_first_filing_no_predecessor_found`: detection that is not certain is queued, not
 guessed. Existing rows in core.company_history_source are skipped by the caller (--existing).
 
+  5. A Form 15 from a registrant that now carries an LLC / LP name and did not before is queued
+     (`form15_converted_entity`): the shape of Navient Corp, converted into Navient LLC while its shares became those
+     of a new registrant (2026-10-28), with no successor notice under the old CIK. An acquisition looks the same, so a
+     reader decides; nothing is proposed.
+
+`--from-db --ciks ...` runs 1, 4 and 5 on stored data only (filing index, core.filing, names), with no SEC request;
+co-filers cannot be read that way, so every successor notice is queued.
+
 Usage: python -m scrooner_pipeline.onboarding.predecessors --company-ids 1,2 --out-dir out/ [--cache DIR]
+       python -m scrooner_pipeline.onboarding.predecessors --from-db --ciks 0001593538 --out-dir out/
 """
 
 from __future__ import annotations
@@ -33,8 +42,15 @@ import json
 import os
 import re
 from datetime import date
+from functools import partial
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
+
+from scrooner_pipeline.company_master.status import DEREGISTRATION_FORMS
+
+# a shelf or plan registration pulled because the securities no longer exist
+SHELF_WITHDRAWALS = {"S-8 POS", "POSASR", "POS AM"}
+_PARTNERSHIP_OR_LLC = re.compile(r"\b(LLC|L\.L\.C|LP|L\.P)\.?\s*$", re.IGNORECASE)
 
 SUCCESSOR_FORMS = {"8-K12B", "8-K12G3", "8-K12B/A", "8-K12G3/A"}
 PERIODIC = {
@@ -131,6 +147,32 @@ def propose_row(
     }
 
 
+def converted_entity(
+    filings: list[dict], current_name: str, former_names: list[str]
+) -> str | None:
+    """Detail text when the registrant filed a Form 15 and is now an LLC / LP that was not one before; else None.
+    Reports after the Form 15 do not clear it: the converted subsidiary may go on filing for its own debt. Pure."""
+    form15 = sorted(
+        (f for f in filings if f.get("form") in DEREGISTRATION_FORMS),
+        key=lambda f: f.get("filingDate") or "",
+    )
+    was = [n for n in former_names if n and not _PARTNERSHIP_OR_LLC.search(n)]
+    if not form15 or not was or not _PARTNERSHIP_OR_LLC.search(current_name or ""):
+        return None
+    last = form15[-1]
+    pulled = sum(
+        1
+        for f in filings
+        if f.get("form") in SHELF_WITHDRAWALS
+        and f.get("filingDate") == last.get("filingDate")
+    )
+    return (
+        f"{last['form']} {last['accessionNumber']} filed {last['filingDate']}; name was {'|'.join(dict.fromkeys(was))}, "
+        f"now {current_name}; {pulled} registration withdrawals the same day; shares may now be those of a new "
+        "registrant (or the company was acquired): read the filing and name the successor"
+    )
+
+
 def detect_company(
     company_id: int,
     cik: str,
@@ -138,6 +180,7 @@ def detect_company(
     load_header: Callable[[str, str], str],
     former_names: list[str],
     cand_name: Callable[[str], str] = lambda c: "",
+    current_name: str = "",
 ) -> tuple[list[dict], list[dict]]:
     """(proposed rows, review-queue rows) for one company. The loaders are injected (SEC in production). Pure
     apart from them."""
@@ -182,6 +225,16 @@ def detect_company(
                         "detail": f"{cand} named by {ev['form']} {ev['accessionNumber']}",
                     }
                 )
+    converted = converted_entity(own, current_name, former_names)
+    if converted:
+        queue.append(
+            {
+                "company_id": company_id,
+                "cik": cik,
+                "reason": "form15_converted_entity",
+                "detail": converted,
+            }
+        )
     own_dates = periodic_dates(own)
     if not rows and not queue and own_dates and own_dates[0] > LATE_FIRST:
         queue.append(
@@ -195,6 +248,82 @@ def detect_company(
     return rows, queue
 
 
+def load_stored(conn, ciks: list[str]) -> dict[str, dict[str, Any]]:
+    """cik -> {company_id, name, former_names, filings} from the database only. `filings` has the submissions keys."""
+    out: dict[str, dict[str, Any]] = {
+        c: {"company_id": "", "name": "", "former_names": [], "filings": {}}
+        for c in ciks
+    }
+    for cik, name in conn.execute(
+        "select cik, company_name from raw.company_universe where cik = any(%s) order by cik, company_name",
+        (ciks,),
+    ).fetchall():
+        out[cik]["name"] = name or ""
+        out[cik]["former_names"].append(name or "")
+    for cid, cik, name in conn.execute(
+        "select id, cik, company_name from core.company where cik = any(%s)", (ciks,)
+    ).fetchall():
+        out[cik].update(company_id=cid, name=name or "")
+    for cik, name in conn.execute(
+        "select c.cik, h.company_name from core.company_name_history h join core.company c on c.id = h.company_id "
+        "where c.cik = any(%s)",
+        (ciks,),
+    ).fetchall():
+        out[cik]["former_names"].append(name or "")
+    for sql in (
+        "select cik, accession_number, form, filing_date, report_date from raw.sec_filing_documents "
+        "where cik = any(%s)",
+        "select c.cik, f.accession_number, f.form, f.filing_date, f.period_of_report from core.filing f "
+        "join core.company c on c.id = f.company_id where c.cik = any(%s)",
+    ):
+        for cik, acc, form, filed, period in conn.execute(sql, (ciks,)).fetchall():
+            out[cik]["filings"].setdefault(
+                acc,
+                {
+                    "accessionNumber": acc,
+                    "form": form,
+                    "filingDate": filed.isoformat() if filed else "",
+                    "reportDate": period.isoformat() if period else "",
+                },
+            )
+    for v in out.values():
+        v["filings"] = list(v["filings"].values())
+    return out
+
+
+def _stored_filings(filings: list[dict], cik: str) -> list[dict]:
+    return filings
+
+
+def detect_stored(stored: dict[str, dict[str, Any]]) -> tuple[list[dict], list[dict]]:
+    """detect_company over load_stored: no index header, so a successor notice is always queued. Pure."""
+    rows: list[dict] = []
+    queue: list[dict] = []
+    for cik, v in stored.items():
+        r, q = detect_company(
+            v["company_id"],
+            cik,
+            partial(_stored_filings, v["filings"]),
+            lambda c, a: "",
+            list(dict.fromkeys(n for n in v["former_names"] if n != v["name"])),
+            current_name=v["name"],
+        )
+        rows += r
+        queue += q
+    return rows, queue
+
+
+def _write(out: Path, rows: list[dict], queue: list[dict]) -> None:
+    for name, cols, data in (
+        ("proposed_history_sources.csv", COLUMNS, rows),
+        ("review_queue.csv", QUEUE_COLUMNS, queue),
+    ):
+        with (out / name).open("w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=cols)
+            w.writeheader()
+            w.writerows(data)
+
+
 def drop_existing(rows: list[dict], existing: set[tuple[int, str]]) -> list[dict]:
     """Skip proposals whose (company_id, source_cik) already has a row in the table. Pure."""
     return [r for r in rows if (int(r["company_id"]), r["source_cik"]) not in existing]
@@ -202,13 +331,38 @@ def drop_existing(rows: list[dict], existing: set[tuple[int, str]]) -> list[dict
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--company-ids", required=True)
+    ap.add_argument("--company-ids")
+    ap.add_argument(
+        "--from-db", action="store_true", help="stored data only, no SEC request"
+    )
+    ap.add_argument(
+        "--ciks", help="with --from-db: registrants, in core.company or not"
+    )
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--cache", default=".cache/onboard-submissions")
     a = ap.parse_args(argv)
-    ids = [int(x) for x in a.company_ids.split(",") if x.strip()]
+    if a.from_db != bool(a.ciks) or a.from_db == bool(a.company_ids):
+        ap.error("give either --company-ids, or --from-db with --ciks")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if a.from_db:
+        import psycopg
+
+        ciks = [c.strip().zfill(10) for c in a.ciks.split(",") if c.strip()]
+        with psycopg.connect(
+            os.environ.get("SCROONER_DATABASE_URL") or os.environ["DATABASE_URL"],
+            autocommit=True,
+        ) as conn:
+            conn.execute("set default_transaction_read_only = on")
+            conn.execute("set statement_timeout = '25s'")
+            stored = load_stored(conn, ciks)
+        found, queued = detect_stored(stored)
+        _write(out, found, queued)
+        print(
+            f"predecessors (stored data): {len(queued)} review-queue rows for {len(ciks)} registrants"
+        )
+        return 0
+    ids = [int(x) for x in a.company_ids.split(",") if x.strip()]
     cache = Path(a.cache)
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -306,19 +460,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         former = [n.get("name", "") for n in payload.get("formerNames") or []]
         r, q = detect_company(
-            cid, cik, load_submissions, load_header, former, cand_name
+            cid,
+            cik,
+            load_submissions,
+            load_header,
+            former,
+            cand_name,
+            current_name=payload.get("name") or "",
         )
         rows += r
         queue += q
     rows = drop_existing(rows, existing)
-    with (out / "proposed_history_sources.csv").open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=COLUMNS)
-        w.writeheader()
-        w.writerows(rows)
-    with (out / "review_queue.csv").open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=QUEUE_COLUMNS)
-        w.writeheader()
-        w.writerows(queue)
+    _write(out, rows, queue)
     print(
         f"predecessors: {len(rows)} proposed rows, {len(queue)} review-queue rows for {len(companies)} companies"
     )
