@@ -9,6 +9,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from scrooner_pipeline.common.replace_guard import ReplaceWouldDropCells
 from scrooner_pipeline.mapper import cell_display_state as cds
 from scrooner_pipeline.mapper import top100_coverage as t100
 
@@ -358,19 +359,40 @@ def test_writer_replaces_only_the_exported_company(db):
     ]
     cds.write_display_state(db, cds.state_rows(base, [], "r1", "0.68"))
     assert (_count(db, 1), _count(db, 2)) == (2, 2)
-    # re-export company 1 alone with one cell now hidden and one fewer row: company 2 is untouched
+    # re-export company 1 alone with its cells now hidden or open, one of them with a reason: company 2 is untouched
     again = [
-        _cell(1, "revenue", "2024-12-31", t100.HIDDEN_ROW, "structural_not_presented")
+        _cell(1, "revenue", "2023-12-31", t100.OPEN),
+        _cell(1, "revenue", "2024-12-31", t100.HIDDEN_ROW, "structural_not_presented"),
     ]
     written = cds.write_display_state(db, cds.state_rows(again, [], "r2", "0.69"))
-    assert written == {1: 1}
-    assert (_count(db, 1), _count(db, 2)) == (1, 2)
+    assert written == {1: 2}
+    assert (_count(db, 1), _count(db, 2)) == (2, 2)
     assert db.execute(
         "select distinct run_id from analytics.cell_display_state where company_id = 2"
     ).fetchall() == [("r1",)]
     assert db.execute(
-        "select display, hide_class from analytics.cell_display_state where company_id = 1"
+        "select display, hide_class from analytics.cell_display_state where company_id = 1 order by period_end desc limit 1"
     ).fetchall() == [("HIDDEN_ROW", "structural_not_presented")]
+
+
+def test_writer_aborts_a_company_whose_shown_cell_would_vanish(db):
+    """Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16. The other companies are written and the run
+    still fails."""
+    base = [
+        _cell(1, "revenue", "2023-12-31", t100.SHOWN_VALUE),
+        _cell(1, "revenue", "2024-12-31", t100.SHOWN_VALUE),
+        _cell(2, "revenue", "2024-12-31", t100.SHOWN_VALUE),
+    ]
+    cds.write_display_state(db, cds.state_rows(base, [], "r1", None))
+    again = [
+        _cell(1, "revenue", "2024-12-31", t100.SHOWN_VALUE),
+        _cell(2, "revenue", "2024-12-31", t100.SHOWN_VALUE),
+    ]
+    with pytest.raises(ReplaceWouldDropCells, match="company 1: 1 cells"):
+        cds.write_display_state(db, cds.state_rows(again, [], "r2", None))
+    assert db.execute(
+        "select company_id, run_id, count(*) from analytics.cell_display_state group by 1, 2 order by 1"
+    ).fetchall() == [(1, "r1", 2), (2, "r2", 1)]
 
 
 def test_writer_batches_and_rolls_back_a_company_on_error(db):

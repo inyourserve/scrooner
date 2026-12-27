@@ -169,6 +169,16 @@ def _rej(d: dl.DocmapRow, pr: dict, why: str) -> dict[str, Any]:
     }
 
 
+def reason_ends_before(loaded_from: date, *, instant: bool) -> date:
+    """The day the "no filing" reason stops, from the earliest loaded predecessor report period: a 10-K prints two
+    prior years of durations and one prior year-end balance sheet."""
+    return date(
+        loaded_from.year - (1 if instant else 2),
+        loaded_from.month,
+        min(loaded_from.day, 28),
+    )
+
+
 def no_filing_rows(
     docrows: list[dl.DocmapRow],
     concept_statement: dict[str, str],
@@ -176,14 +186,18 @@ def no_filing_rows(
     cik: str,
     *,
     floor: date = era_extend.FLOOR,
-    before: date | None = None,
+    loaded_from: date | None = None,
 ) -> list[dict]:
     """A company with no 10-K in the data window before its listing: every uncovered year of every template data
-    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). `before`: the reason
-    stops there (later periods have stored predecessor filings, onboarding/no_filing). Pure."""
+    point is a reasoned blank, reason no_public_filing_for_period (the caller names the CIKs). `loaded_from`: the
+    earliest loaded predecessor report period; the reason stops before it (reason_ends_before, by the concept's
+    statement: balance_sheet is instant, the others are durations). Pure."""
     out: list[dict] = []
     for d in docrows:
-        end = min(d.era_from, before or d.era_from)
+        end = d.era_from
+        if loaded_from is not None:
+            instant = concept_statement[d.data_point] == "balance_sheet"
+            end = min(end, reason_ends_before(loaded_from, instant=instant))
         if end <= floor:
             continue
         pd = replace(d, status="not_presented", parts=(), base_era=None, era_from=floor)

@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from scrooner_pipeline.common.replace_guard import ReplaceWouldDropCells
 from scrooner_pipeline.common.value_owner import run_company_ids
 from scrooner_pipeline.normalizer import cell_loader as cl
 
@@ -291,6 +292,61 @@ def test_plan_writes_nothing_apply_writes_and_reload_is_idempotent(conn, tmp_pat
             )
             == "apply"
         )
+
+
+@pytest.mark.integration
+def test_a_load_that_would_drop_a_row_aborts_and_a_defect_row_lets_it_through(
+    conn, tmp_path
+):
+    """Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16."""
+    cid, pid, fact, ccid, cash_id = _seed(conn)
+    other = _one(
+        conn,
+        "insert into core.period (company_id, start_date, end_date, period_type) values (%s, '2023-01-01', '2023-12-31', 'duration') returning id",
+        (cid,),
+    )
+    conn.execute(
+        "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) values (%s, %s, %s, 7, '{}')",
+        (cid, ccid, other),
+    )
+    conn.commit()
+    value = _row(
+        company_id=cid,
+        period_start="2024-01-01",
+        period_end="2024-04-02",
+        fiscal_year=2024,
+        fiscal_period="Q1",
+    )
+    held = "select value from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s order by 1"
+    with pytest.raises(ReplaceWouldDropCells, match="2023-12-31:1"):
+        cl.load(
+            conn,
+            "capex_da_cash_debt",
+            [_write(tmp_path, [value])],
+            apply=True,
+        )
+    conn.rollback()
+    assert conn.execute(held, (cid, ccid)).fetchall() == [(Decimal(7),)]
+    gap = _row(
+        company_id=cid,
+        period_start="2023-01-01",
+        period_end="2023-12-31",
+        period_grain="FY",
+        fiscal_year=2023,
+        fiscal_period="FY",
+        state="defect",
+        value=None,
+        unit=None,
+        accession=None,
+        tag=None,
+        defect_class="finding_open",
+        owner="tag_mapper",
+        reason_code="not_rebuilt",
+        reason_text="no row for this year",
+        rule_id="slot.capex@1",
+    )
+    cl.load(conn, "capex_da_cash_debt", [_write(tmp_path, [value, gap])], apply=True)
+    assert conn.execute(held, (cid, ccid)).fetchall() == [(Decimal(100),)]
 
 
 @pytest.mark.unit

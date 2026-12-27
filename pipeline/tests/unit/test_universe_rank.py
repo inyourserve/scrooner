@@ -14,7 +14,7 @@ SHARDS = [
 COMPANIES = {i: universe.Company(i, f"c{i}", f"T{i}", f"Co {i}") for i in range(1, 6)}
 
 
-def test_order_cap_and_carried_decisions():
+def test_order_and_carried_decisions():
     rows = universe.rank_universe(
         SHARDS,
         COMPANIES,
@@ -22,10 +22,9 @@ def test_order_cap_and_carried_decisions():
         report_counts={2: 4, 3: 1, 4: 9, 5: 2},
         loaded=[],
         previous=[{"company_id": "4", "ticker": "", "excluded": "excluded:x", "flags": "f"}],
-        size=4,
     )  # fmt: skip
-    assert [r["company_id"] for r in rows] == [1, 3, 4, 2]
-    assert [r["rank"] for r in rows] == [1, 2, 3, 4]
+    assert [r["company_id"] for r in rows] == [1, 3, 4, 2, 5]
+    assert [r["rank"] for r in rows] == [1, 2, 3, 4, 5]
     assert rows[1]["mcap_bn"] == "2.000"
     assert (rows[2]["excluded"], rows[2]["flags"]) == ("excluded:x", "f")
 

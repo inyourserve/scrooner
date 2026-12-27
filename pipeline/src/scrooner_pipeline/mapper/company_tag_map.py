@@ -49,6 +49,10 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.replace_guard import (
+    DATA_WINDOW_START,
+    assert_replace_keeps,
+)
 from scrooner_pipeline.common.company_filings import HAS_FACT, core_filings_cte
 from scrooner_pipeline.common.authority import (
     FaceIndex,
@@ -66,6 +70,7 @@ from scrooner_pipeline.common.polarity import apply_polarity, flip_note
 from scrooner_pipeline.common.tag_aliases import with_aliases
 from scrooner_pipeline.common import company_rules
 from scrooner_pipeline.common.company_rules import parse_cell_holds
+from scrooner_pipeline.common.era_tail import tail_bounds, tail_era_to
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.rule_flags import ON, rule_mode
 from scrooner_pipeline.fsn_store.checks import tol_of
@@ -203,6 +208,8 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
             """,
             (company_id,),
         )
+        found = cur.fetchall()
+        bounds = tail_bounds(conn, company_id)
         return [
             MapRow(
                 taxonomy=r[0],
@@ -213,7 +220,7 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
                 parent_concept_id=r[5],
                 sign=r[6],
                 era_from=r[7],
-                era_to=r[8],
+                era_to=tail_era_to(r[3], r[7], r[8], bounds),
                 evidence_cal_parent=r[9],
                 reason=r[10],
                 rule_id=r[11],
@@ -227,7 +234,7 @@ def _load_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
                 evidence_adsh=r[19],
                 evidence_report=r[20],
             )
-            for r in cur.fetchall()
+            for r in found
         ]
 
 
@@ -2149,6 +2156,122 @@ def _hold_restated_q4(
     )
 
 
+# Blank states that hold a cell (a visible, reasoned gap). not_presented is NOT one: an old value that the map now
+# calls not presented needs a print gate to prove it, and none does yet, so it aborts the company.
+HOLD_STATE = "defect"
+NOT_REBUILT_CODE = "old_value_not_rebuilt"
+_TP_CLASSES = ("H1", "9M", "MULTI")
+
+
+def hold_reasons_at_cell_grain(
+    stats: dict,
+    old: dict[tuple[int, int], tuple[date, date, str]],
+    derived_old: set[tuple[int, int]],
+    cells: list[dict],
+    periods: dict[int, tuple[date, date, str]],
+    concept_info: dict[int, tuple[str, str]],
+) -> None:
+    """Before the guard: every held cell gets a reason row at its own grain (a year-to-date column is 'TP', which
+    the per-path writers above skip), and an old row this run neither rebuilds nor gives any reason becomes a
+    reasoned hold (old values never survive; a blank has a reason). A key that already has a reason keeps it: when
+    that reason is not a hold (not_presented), the guard aborts on it."""
+    have_value = {(c["canonical_concept_id"], c["period_id"]) for c in cells}
+    reasoned = {
+        (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
+    }
+
+    def hold(key, start, end, ptype, code, reason, owner, defect_class):
+        reasoned.add(key)
+        stats["blanks"].append(
+            {
+                "canonical_concept_id": key[0],
+                "concept_name": concept_info[key[0]][0],
+                "period_id": key[1],
+                "state": HOLD_STATE,
+                "defect_class": defect_class,
+                "owner": owner,
+                "reason_code": code,
+                "reason": reason,
+                "rule_id": RULE_ID,
+                "period_start": start,
+                "period_end": end,
+                "grain": _proof_grain(start, end, ptype),
+            }
+        )
+
+    # A value that was DERIVED was served beside a "not presented" line: its loss is not a new "not presented" claim
+    # but a derivation this run could not repeat, and the reason row says which
+    for b in stats["blanks"]:
+        key = (b.get("canonical_concept_id"), b.get("period_id"))
+        if key not in derived_old or key in have_value or b["state"] != "not_presented":
+            continue
+        conflict = str(b.get("reason")).startswith("latest print:")
+        b.update(
+            state=HOLD_STATE,
+            defect_class="period" if conflict else "finding_open",
+            owner="period_engineer",
+            reason_code="derived_vintage_conflict"
+            if conflict
+            else "derived_value_not_rebuilt",
+            grain=_proof_grain(*old[key]),
+        )
+
+    for h in stats["held"]:
+        key = (h["canonical_concept_id"], h["period_id"])
+        span = old.get(key) or periods.get(key[1])
+        if key in have_value or key in reasoned or span is None:
+            continue
+        hold(
+            key,
+            *span,
+            h["reason"],
+            h.get("detail") or f"held by the tag-map mapper: {h['reason']}",
+            HOLD_OWNERS.get(h["reason"], "standardization_lead"),
+            "guard_hidden",
+        )
+    for key, span in sorted(old.items()):
+        if key in have_value or key in reasoned or span[1] < DATA_WINDOW_START:
+            continue
+        hold(
+            key,
+            *span,
+            NOT_REBUILT_CODE,
+            "a value was served here and the company's tag map produced none for this concept and period",
+            "tag_mapper",
+            "finding_open",
+        )
+        stats["old_values_held"] = stats.get("old_values_held", 0) + 1
+
+
+def hold_keys(
+    blanks: list[dict],
+    combined_lines: list[dict],
+    periods: dict[int, tuple[date, date, str]],
+) -> set[tuple[int, int]]:
+    """The cells left blank with a valid cell-grain reason: a defect reason at the period's own grain, or a
+    component the company prints inside a combined line this run writes."""
+    combined = {
+        (line["period_id"], name)
+        for line in combined_lines
+        for name in line["components"]
+    }
+    out = set()
+    for b in blanks:
+        span = periods.get(b["period_id"])
+        if span is None or b.get("grain") != _proof_grain(*span):
+            continue
+        if (
+            (b["state"] == HOLD_STATE and b.get("reason_code"))
+            or b.get("print_proven")
+            or (
+                b["state"] == "not_in_template"
+                and (b["period_id"], b["concept_name"]) in combined
+            )
+        ):
+            out.add((b["canonical_concept_id"], b["period_id"]))
+    return out
+
+
 def resolve_for_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -2289,7 +2412,7 @@ def resolve_for_company(
     cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
     apply_print_gates(
-        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+        conn, company_id, cells, stats, periods, concept_info, _proof_grain, RULE_ID
     )
 
     from scrooner_pipeline.mapper.derived_cells import (
@@ -2360,7 +2483,7 @@ def resolve_for_company(
     cells = _cr.authority_gate(conn, cells, stats)
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
     apply_print_gates(
-        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+        conn, company_id, cells, stats, periods, concept_info, _proof_grain, RULE_ID
     )
     # after the print gates: the Q4 hold judges the year figure that is actually served
     _hold_restated_q4(
@@ -2408,6 +2531,29 @@ def resolve_for_company(
             if b.get("canonical_concept_id") not in skip_concept_ids
         ]
     with conn.cursor() as cur:
+        cur.execute(
+            "select f.canonical_concept_id, f.period_id, p.start_date, p.end_date, p.period_type, f.family "
+            "from analytics.canonical_fact f join core.period p on p.id = f.period_id "
+            "where f.company_id = %s and (%s::bigint[] is null or f.canonical_concept_id = any(%s::bigint[]))",
+            (company_id, *([sorted(targets) if skip_concept_ids else None] * 2)),
+        )
+        stored = cur.fetchall()
+        old = {(c, p): (s, e, t) for c, p, s, e, t, _ in stored}
+        derived_old = {
+            (c, p)
+            for c, p, *_, family in stored
+            if str(family).endswith(":derived_not_printed")
+        }
+        spans = {**periods, **{p: span for (_, p), span in old.items()}}
+        hold_reasons_at_cell_grain(stats, old, derived_old, cells, spans, concept_info)
+        assert_replace_keeps(
+            "mapper.company_tag_map",
+            company_id,
+            old,
+            {(c["canonical_concept_id"], c["period_id"]) for c in cells},
+            hold_keys(stats["blanks"], stats["combined_lines"], spans),
+            lambda key: old[key][1],
+        )
         if (
             skip_concept_ids
         ):  # legacy scoped rewrite: only the targeted concepts are replaced

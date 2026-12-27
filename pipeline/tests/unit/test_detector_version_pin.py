@@ -146,7 +146,11 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # (legacy_version 0: the rule-scoped re-prove selects exactly the segment claims).
 # 2026-12-26 (merge of main into the total_debt classes branch): main's tree (temporary equity, X244/X252, note_only_debt) plus
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
-PINNED_HASH = "9fe14155112c27837a9b15ce37f106c6b496539bbaf31306c66c6b8ebbea758e"
+# 2026-12-27: re-pinned at the same floor; proof/shown.py load_map_rows / load_combined carry a map era that holds the
+# last annual period end to the later 10-Q period ends (common/era_tail, the mapper's own rule). It gives claims to the
+# quarters filed after the last 10-K; a cell inside a map era keeps its claim.
+# (merged with main's foreign-facts tree; hash of the merged tree)
+PINNED_HASH = "1d2f4631ac9032fce2e41b8842a087d14105bff45766c6085d9aad9c28bb7026"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "face_label_count": (

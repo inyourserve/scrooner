@@ -1,19 +1,20 @@
-"""Which companies have no 10-K of their own before the template window (replaces the hard-coded NOFILE list in
+"""Which companies have no 10-K, 20-F, 40-F or 6-K of their own before the template window (replaces the hard-coded NOFILE list in
 scripts/top100_flow.sh). DATA-INFERRED rule, built to reproduce the five CIKs the list held for the top 110 on
 2026-11-16 (SHOP, GEV, SNDK, ExxonMobil Holdings, BlackRock Inc):
 
   a company is `no_filing` when
-    (a) its first 10-K family filing in core.filing has a period of report on or after `cutoff`
-        (SHOP, GEV, SNDK), or
+    (a) its first such filing in core.filing has a period of report on or after `cutoff`
+        (GEV, SNDK; SHOP left the list when its 40-Fs began to count), or
     (b) it has a `predecessor` row in core.company_history_source whose window ends on or after `cutoff`
         (a holding company that re-registered under a new CIK: the years before the window end live under the
         predecessor CIK, so the successor's own CIK has no 10-K before the cutoff).
 
 (b) never applies to a period whose predecessor filings are LOADED (fsn.filing, the shared membership rule of
 common/company_filings). BlackRock and ExxonMobil Holdings were listed by (b) with their predecessor's 10-Ks and 10-Qs
-stored, so 547 cells said "not yet public" for periods that had a filing (2026-12-27). The reason is now limited to
-periods more than two years before the earliest loaded predecessor report (a 10-K prints two prior years): printed as
-`CIK:YYYY-MM-DD` (reasons end before that day), and not listed at all when that day is at or before the template floor.
+stored, so 547 cells said "not yet public" for periods that had a filing (2026-12-27). Such a company is printed as
+`CIK:YYYY-MM-DD`, the earliest loaded predecessor report period: the reason then ends two years before it for income and
+cash-flow lines (a 10-K prints two prior years) and one year before it for balance-sheet lines (one prior year-end),
+and the company is not listed at all when even the later bound is at or before the template floor.
 
 `cutoff` defaults to 2024-01-01 (an input). A company with no core.filing rows at all is `unknown` and never
 no_filing. The rule is a stated assumption, not filing-checked: a company it adds or drops changes the docmap load
@@ -31,7 +32,9 @@ import sys
 from datetime import date
 
 from scrooner_pipeline.common.company_filings import company_filings
+from scrooner_pipeline.common.periodic_forms import ANNUAL_FORMS_ALL
 from scrooner_pipeline.mapper.era_extend import FLOOR
+from scrooner_pipeline.mapper.era_predictor import reason_ends_before
 
 PERIODIC_FORMS = (
     "10-K",
@@ -44,10 +47,12 @@ PERIODIC_FORMS = (
     "40-F/A",
 )
 DEFAULT_CUTOFF = date(2024, 1, 1)
+# a 40-F, 20-F or 6-K filer filed for the period: it is not a company with "no filing" (Dhairya 2026-12-27)
+FILING_FORMS = (*ANNUAL_FORMS_ALL, "6-K", "6-K/A")
 SQL = """
 select c.id, c.cik,
        (select min(f.period_of_report) from core.filing f
-         where f.company_id = c.id and f.form like '10-K%%' and f.period_of_report is not null) as first_10k_period,
+         where f.company_id = c.id and f.form = any(%s) and f.period_of_report is not null) as first_filing_period,
        (select max(h.valid_to) from core.company_history_source h
          where h.company_id = c.id and h.relation = 'predecessor') as predecessor_to,
        (select count(*) from core.filing f where f.company_id = c.id) as n_filings
@@ -59,27 +64,20 @@ def classify(row: dict, cutoff: date = DEFAULT_CUTOFF) -> tuple[str, str]:
     """(verdict, why); verdict is `no_filing`, `has_filing` or `unknown`. Pure."""
     if not row.get("n_filings"):
         return "unknown", "no core.filing rows (run step 1 first)"
-    pred, first = row.get("predecessor_to"), row.get("first_10k_period")
-    before = no_filing_before(row)
-    if before is not None and before <= FLOOR:
-        return "has_filing", f"predecessor reports loaded from {row['loaded_from']}"
+    pred, first = row.get("predecessor_to"), row.get("first_filing_period")
+    loaded = row.get("loaded_from")
+    # the later of the two bounds (balance sheets): at or before the floor, nothing is left to reason
+    if loaded is not None and reason_ends_before(loaded, instant=True) <= FLOOR:
+        return "has_filing", f"predecessor reports loaded from {loaded}"
     if pred is not None and pred >= cutoff:
-        if before is not None:
-            return "no_filing", f"predecessor filings loaded: only before {before}"
+        if loaded is not None:
+            return "no_filing", f"predecessor filings loaded from {loaded}"
         return "no_filing", f"predecessor window ends {pred} (on or after {cutoff})"
     if first is None:
-        return "no_filing", "no 10-K family filing at all"
+        return "no_filing", "no 10-K, 20-F, 40-F or 6-K filing at all"
     if first >= cutoff:
-        return "no_filing", f"first 10-K period {first} (on or after {cutoff})"
-    return "has_filing", f"first 10-K period {first}"
-
-
-def no_filing_before(row: dict) -> date | None:
-    """The day the reason must end before, given the earliest loaded predecessor report; None when none is loaded."""
-    loaded = row.get("loaded_from")
-    if loaded is None:
-        return None
-    return date(loaded.year - 2, loaded.month, min(loaded.day, 28))
+        return "no_filing", f"first filing period {first} (on or after {cutoff})"
+    return "has_filing", f"first filing period {first}"
 
 
 def no_filing_ciks(rows: list[dict], cutoff: date = DEFAULT_CUTOFF) -> list[str]:
@@ -87,14 +85,14 @@ def no_filing_ciks(rows: list[dict], cutoff: date = DEFAULT_CUTOFF) -> list[str]
     for r in rows:
         if classify(r, cutoff)[0] != "no_filing":
             continue
-        before = no_filing_before(r)
-        out.add(f"{r['cik']}:{before.isoformat()}" if before else r["cik"])
+        loaded = r.get("loaded_from")
+        out.add(f"{r['cik']}:{loaded.isoformat()}" if loaded else r["cik"])
     return sorted(out)
 
 
 def load_rows(conn, ids: list[int]) -> list[dict]:
     """One row per company for `classify`, with `loaded_from`: the earliest period of a stored predecessor report."""
-    cur = conn.execute(SQL, (ids,))
+    cur = conn.execute(SQL, (sorted(FILING_FORMS), ids))
     cols = [d.name for d in cur.description]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     loaded: dict[int, date] = {}

@@ -30,6 +30,7 @@ from scrooner_pipeline.common.authority import (
 )
 from scrooner_pipeline.common import filer_xbrl_errors as fxe
 from scrooner_pipeline.common import fsn_dropped_facts as fdf
+from scrooner_pipeline.common.era_tail import tail_bounds, tail_era_to
 from scrooner_pipeline.common.fsn_dates import era_holds, fsn_end_matches
 from scrooner_pipeline.common.presentation_scale import company_presentation_scale
 from scrooner_pipeline.proof.fsn import fsn_ddate
@@ -64,7 +65,9 @@ def load_map_rows(conn: psycopg.Connection, company_id: int) -> list[MapRow]:
             """,
             (company_id,),
         )
-        return [tuple(r) for r in cur.fetchall()]  # type: ignore[misc]
+        found = cur.fetchall()
+    bounds = tail_bounds(conn, company_id)
+    return [(*r[:8], tail_era_to(r[1], r[7], r[8], bounds), r[9]) for r in found]
 
 
 PRINTED_ZERO_FAMILY = "company_tag_map:printed_zero"
@@ -169,7 +172,12 @@ def load_combined(
             "where company_id = %s and decision = 'combined' and tag is not null",
             (company_id,),
         )
-        return [(t, tuple(c or ()), a, b) for t, c, a, b in cur.fetchall()]
+        found = cur.fetchall()
+    bounds = tail_bounds(conn, company_id)
+    return [
+        (t, tuple(c or ()), a, tail_era_to("combined", a, b, bounds))
+        for t, c, a, b in found
+    ]
 
 
 def combined_for(
