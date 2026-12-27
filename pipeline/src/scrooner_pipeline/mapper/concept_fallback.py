@@ -719,11 +719,12 @@ def resolve_capex_with_software(conn: psycopg.Connection) -> int:
         )
         cur.execute(
             """
-            insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids)
+            insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids, source_value_ids)
             select
                 cf.company_id, %(resolved_id)s, cf.period_id,
                 cf.value + coalesce(sw.sw_value, 0),
-                cf.source_fact_ids || coalesce(sw.sw_fact_ids, array[]::bigint[])
+                cf.source_fact_ids || coalesce(sw.sw_fact_ids, array[]::bigint[]),
+                cf.source_value_ids
             from analytics.canonical_fact cf
             left join (
                 select f.company_id, f.period_id, sum(f.value) as sw_value, array_agg(f.id) as sw_fact_ids
