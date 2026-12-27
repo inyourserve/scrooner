@@ -1,8 +1,10 @@
 """The note-level foreign-fact report (scripts/note_foreign_facts.py): lists, never hides."""
 
+import contextlib
 import importlib.util
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 
@@ -71,3 +73,21 @@ def test_counts_non_anchor_foreign_money_and_hides_nothing(isolated_database_url
         assert rows[0]["hidden_as_non_usd"] == (
             cid in usd_guard.non_usd_companies(conn, [cid])
         )
+
+
+def test_a_batch_past_the_cap_is_split_and_the_unreadable_company_is_named():
+    """One slow company must not lose the whole report."""
+
+    class Conn:
+        def transaction(self):
+            return contextlib.nullcontext()
+
+        def execute(self, sql, params):
+            ids = params[0]
+            if 2 in ids:
+                raise psycopg.errors.QueryCanceled()
+            return SimpleNamespace(fetchall=lambda: [(i, "eur", 1) for i in ids])
+
+    unread: list[int] = []
+    got = script._facts(Conn(), [1, 2, 3, 4], [], unread)
+    assert ([r[0] for r in got], unread) == ([1, 3, 4], [2])

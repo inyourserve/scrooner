@@ -15,6 +15,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import psycopg
+
 from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.common import usd_guard
 
@@ -38,16 +40,36 @@ group by 1, 2
 """
 
 
+def _facts(conn: Any, ids: list[int], anchors: list[str], unread: list[int]) -> list:
+    """One batch; a batch past the statement cap is halved, and a company that still is goes to `unread`."""
+    try:
+        with conn.transaction():
+            return conn.execute(
+                FACTS_SQL, (ids, sorted(CURRENCIES), anchors)
+            ).fetchall()
+    except psycopg.errors.QueryCanceled:
+        if len(ids) == 1:
+            unread.append(ids[0])
+            return []
+        half = len(ids) // 2
+        return _facts(conn, ids[:half], anchors, unread) + _facts(
+            conn, ids[half:], anchors, unread
+        )
+
+
 def report(
-    conn: Any, company_ids: Iterable[int], chunk: int = CHUNK
+    conn: Any,
+    company_ids: Iterable[int],
+    chunk: int = CHUNK,
+    unread: list[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """One row per company and currency. Read-only."""
+    """One row per company and currency. Read-only. Companies that could not be read are appended to `unread`."""
+    unread = [] if unread is None else unread
     ids = sorted(set(company_ids))
     counts: dict[tuple[int, str], int] = {}
     anchors = list(usd_guard.CORE_ANCHOR_TAGS)
     for i in range(0, len(ids), chunk):
-        params = (ids[i : i + chunk], sorted(CURRENCIES), anchors)
-        for cid, unit, n in conn.execute(FACTS_SQL, params).fetchall():
+        for cid, unit, n in _facts(conn, ids[i : i + chunk], anchors, unread):
             key = (cid, rcur.currency_of_uom(unit.split("/")[0]) or unit)
             counts[key] = counts.get(key, 0) + n
     found = sorted({cid for cid, _ in counts})
@@ -74,13 +96,17 @@ def main(argv: list[str] | None = None) -> None:
     with get_connection() as conn:
         conn.execute("set default_transaction_read_only = on")
         conn.execute("set statement_timeout = '25s'")
+        conn.commit()  # a cancelled batch must not roll the two settings back
+        conn.prepare_threshold = None  # a cached generic plan over any(ids) is slow
         ids = [r[0] for r in conn.execute("select id from core.company").fetchall()]
-        rows = report(conn, ids)
+        unread: list[int] = []
+        rows = report(conn, ids, unread=unread)
     with a.out.open("w", newline="") as fh:
         w = csv.DictWriter(fh, HEADER)
         w.writeheader()
         w.writerows(rows)
     print(f"{len({r['company_id'] for r in rows})} companies, {len(rows)} rows")
+    print(f"not read within the statement cap: {len(unread)} {unread}")
 
 
 if __name__ == "__main__":
