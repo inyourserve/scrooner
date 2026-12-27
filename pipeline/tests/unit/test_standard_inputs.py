@@ -198,8 +198,10 @@ def test_note_facts_pick_is_order_independent_and_most_precise():
     assert note_facts("B|4|2.66~B|4|2.56")[("B", 4)] == note_facts("B|4|2.56~B|4|2.66")[("B", 4)] == D("2.66")
 
 
-def test_total_debt_reads_the_year_end_column_and_adds_the_note_lease():
+def test_total_debt_reads_the_year_end_column_and_adds_the_note_lease(monkeypatch):
     import total_debt as TD
+    # a filing built in code: its lines print their own labels (X270 face gate reads the printed caption)
+    monkeypatch.setattr(TD, "printed_row", lambda a, tag, label, value: dict(row=tag, printed_caption=label, header=""))
     lines = "~".join(["BS|4|10|Assets|0|0||Total assets|900", "BS|4|20|LongTermDebtNoncurrent|0|0||Long-term debt|100",
                       "BS|4|30|StockholdersEquity|0|0||Total equity|500"])
     f = dict(cik="9", a="X1", p="2015-12-31", fd="", lines=lines, calc="")
