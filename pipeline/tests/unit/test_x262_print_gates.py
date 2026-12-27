@@ -33,6 +33,7 @@ from scrooner_pipeline.proof.prove import Claim, Shown, prove_cell
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/x262"
 sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tools"))
+import revenue_face_dash  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -945,53 +946,59 @@ _AMH = [
 ]  # fmt: skip
 
 
+def _amh(conn, closes=True):
+    """AMH 9M and FY 2021 as filed, the expense total as the cited core fact, and the Q4 period row."""
+    db = _Db(conn, "0001562401")
+    for n, (accession, form, filed, end, qtrs, segments, lines) in enumerate(_AMH):
+        fid = db.fsn_filing(accession, form, filed)
+        for line, (tag, value) in enumerate(lines.items(), 1):
+            db.conn.execute(
+                "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,%s,'IS',%s)",
+                (fid, line, db.tag(tag)),
+            )
+            dim = 0
+            if tag == _OLLI and segments:
+                dim = _one(
+                    conn,
+                    "insert into fsn.dim (dimh, segments) values (%s,%s) returning id",
+                    f"0x{n}{db.co}",
+                    segments,
+                )
+            if tag == "ProfitLoss" and not closes:
+                value = "1"
+            db.conn.execute(
+                "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+                "values (%s,%s,%s,%s,%s,'USD',%s,%s)",
+                (fid, db.co, db.tag(tag), end, qtrs, dim, Decimal(value)),
+            )
+        for arc, (tag, weight) in enumerate(
+            [(_OLLI, 1), ("OperatingExpenses", -1), ("GainLossOnSaleOfProperties", 1),
+             ("OtherOperatingIncomeExpenseNet", 1)], 1
+        ):  # fmt: skip
+            db.conn.execute(
+                "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
+                "values (%s,9,%s,%s,%s,%s)",
+                (fid, arc, db.tag("ProfitLoss"), db.tag(tag), weight),
+            )
+        db.fact(
+            "OperatingExpenses", "2021-01-01", end, lines["OperatingExpenses"],
+            accession, form, filed,
+        )  # fmt: skip
+    conn.execute(
+        "insert into core.period (company_id, start_date, end_date, period_type) "
+        "values (%s,'2021-10-01','2021-12-31','duration')",
+        (db.co,),
+    )
+    return db
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("closes", [True, False], ids=["closes", "does_not_close"])
 def test_amh_q4_is_the_member_filed_total_line_less_nine_months(
     isolated_database_url, closes
 ):
     with psycopg.connect(isolated_database_url) as conn:
-        db = _Db(conn, "0001562401")
-        for n, (accession, form, filed, end, qtrs, segments, lines) in enumerate(_AMH):
-            fid = db.fsn_filing(accession, form, filed)
-            for line, (tag, value) in enumerate(lines.items(), 1):
-                db.conn.execute(
-                    "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,%s,'IS',%s)",
-                    (fid, line, db.tag(tag)),
-                )
-                dim = 0
-                if tag == _OLLI and segments:
-                    dim = _one(
-                        conn,
-                        "insert into fsn.dim (dimh, segments) values (%s,%s) returning id",
-                        f"0x{n}{db.co}",
-                        segments,
-                    )
-                if tag == "ProfitLoss" and not closes:
-                    value = "1"
-                db.conn.execute(
-                    "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
-                    "values (%s,%s,%s,%s,%s,'USD',%s,%s)",
-                    (fid, db.co, db.tag(tag), end, qtrs, dim, Decimal(value)),
-                )
-            for arc, (tag, weight) in enumerate(
-                [(_OLLI, 1), ("OperatingExpenses", -1), ("GainLossOnSaleOfProperties", 1),
-                 ("OtherOperatingIncomeExpenseNet", 1)], 1
-            ):  # fmt: skip
-                db.conn.execute(
-                    "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
-                    "values (%s,9,%s,%s,%s,%s)",
-                    (fid, arc, db.tag("ProfitLoss"), db.tag(tag), weight),
-                )
-            db.fact(
-                "OperatingExpenses", "2021-01-01", end, lines["OperatingExpenses"],
-                accession, form, filed,
-            )  # fmt: skip
-        conn.execute(
-            "insert into core.period (company_id, start_date, end_date, period_type) "
-            "values (%s,'2021-10-01','2021-12-31','duration')",
-            (db.co,),
-        )
+        db = _amh(conn, closes)
         _served, reasons, rev = _serve_from(db, "OperatingExpenses")
         got = _cited_values(db, rev)
         # a quarter that cites both expense facts takes the same line from each filing, member or whole column
@@ -1073,3 +1080,87 @@ def test_a_dash_is_no_zero_when_the_line_holds_a_figure_under_a_member():
     values = [("ServiceFees", True, "ProductOrService=Service;", Decimal(5000), 1)]
     got = printed_revenue(face, values, dashed=frozenset({"ServiceFees"}))
     assert got[:3] == ("revenue_printed_not_resolved", (), None)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "own_print,q4",
+    [("1303882000", "338092000"), ("1300000000", None)],
+    ids=["year_is_the_own_print", "year_was_restated"],
+)
+def test_the_q4_hold_judges_the_year_the_print_gate_serves(
+    isolated_database_url, monkeypatch, own_print, q4
+):
+    """Order pin: print gates, then the restated-Q4 hold. The first gate pass is switched off so that the pass after the
+    authority gate is the one that turns the year from the expense total (1,147,004) into the printed revenue."""
+    real, calls = ctm.apply_print_gates, []
+
+    def second_pass_only(*args):
+        calls.append(1)
+        if len(calls) > 1:
+            real(*args)
+
+    monkeypatch.setattr(ctm, "apply_print_gates", second_pass_only)
+    restated = {("revenue", date(2021, 12, 31)): Decimal(own_print)}
+    monkeypatch.setattr(
+        derived_vintage, "load", lambda cik: derived_vintage.Source(restated=restated)
+    )
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _amh(conn)
+        _served, _reasons, rev = _serve_from(db, "OperatingExpenses")
+        cells = dict(
+            conn.execute(
+                "select p.start_date, f.value from analytics.canonical_fact f join core.period p on p.id = f.period_id "
+                "where f.company_id=%s and f.canonical_concept_id=%s and p.end_date = '2021-12-31'",
+                (db.co, rev),
+            ).fetchall()
+        )
+        blanks = conn.execute(
+            "select period_grain, reason_code from analytics.cell_blank_reason where company_id=%s "
+            "and period_start = '2021-10-01'",
+            (db.co,),
+        ).fetchall()
+    assert len(calls) == 2
+    assert cells[date(2021, 1, 1)] == Decimal("1303882000")
+    if q4:
+        assert cells[date(2021, 10, 1)] == Decimal(q4) and not blanks
+    else:
+        assert date(2021, 10, 1) not in cells
+        assert blanks == [("Q", "mixed_vintage_inputs")]
+
+
+def _page(*rows):
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    return f"<table>{body}</table>"
+
+
+_ANCHORS = [
+    dict(lb="Total operating expenses", value="1328382", result=False),
+    dict(lb="Loss from operations", value="-1328382", result=True),
+    dict(lb="Interest expense", value="632387", result=False),
+    dict(lb="Net loss", value="-1958180", result=True),
+]
+_FACE_REST = (
+    ["Total operating expenses", "1,328,382", "1,500,000"],
+    ["Loss from operations", "(1,328,382", ")", "(1,500,000", ")"],
+    ["Interest expense", "632,387", "700,000"],
+    ["Net loss", "(1,958,180", ")", "(2,200,000", ")"],
+)
+
+
+@pytest.mark.parametrize(
+    "revenue,rest,dashed",
+    [
+        (["Revenue", "$", "—", "$", "—"], _FACE_REST, True),
+        (["Revenue", "—", "5,000"], _FACE_REST, True),  # dash in this period only
+        (["Revenue", "5,000", "—"], _FACE_REST, False),  # dash in the other column
+        (["Revenue", "", ""], _FACE_REST, False),  # an empty cell is not a dash
+        (["Revenue", "—", "—"], _FACE_REST[:1], False),  # one line: not the face
+        # a short discussion table that prints two of the face's lines is not the face
+        (["Revenue", "—", "—"], _FACE_REST[:2], False),
+    ],
+)
+def test_the_dash_is_read_in_the_periods_column_of_the_face(revenue, rest, dashed):
+    anchors = _ANCHORS + [dict(lb="Other income", value="2500", result=False)]
+    got = revenue_face_dash.evidence(_page(revenue, *rest), {"lb": "Revenue"}, anchors)
+    assert bool(got) is dashed, got

@@ -1,8 +1,8 @@
 """Evidence for the revenue printed zero (common/revenue_face_dash.csv, read by mapper/print_gates.py): an income-statement
 revenue line filed with no value serves 0 only when its face cell literally prints a dash. The page reader and the SEC fetch are
 face_dash.py's (X265, total_debt); only the column is fixed differently, because an income statement has any number of columns:
-rows of the same table that print the filing's own figures for the period (at least two, one of them a result line) say which
-column is the period, and the revenue row must print a dash in it.
+rows of the same table that print the filing's own figures for the period (most of the face's lines, one of them a result line)
+say which column is the period, and the revenue row must print a dash in it.
 
 Usage: SEC_USER_AGENT=... python3 revenue_face_dash.py held.json out.csv cache_dir
 held.json: [{cik, a, form, pe, q, lines: [{tag, lb}], anchors: [{lb, value, result}]}]. Appends to out.csv."""
@@ -18,6 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import face_dash  # noqa: E402
 
 SCALES = (1, 1000, 1000000)
+# the anchors are the face statement's own lines, so the face prints most of them; an MD&A or selected-data table prints few
+FACE_SHARE = D('0.6')
 HEADER = 'accession cik period_end quarters tag label face_row source'.split()
 
 
@@ -67,7 +69,7 @@ def _dash_rows(rows, label, anchors):
                     columns &= hits
                     matched += 1
                     result = result or a['result']
-            if matched >= 2 and result and columns:
+            if matched >= max(2, FACE_SHARE * len(anchors)) and result and columns:
                 if not all(face_dash.DASH.match(tokens[i]) for i in columns):
                     return ''
                 found = text

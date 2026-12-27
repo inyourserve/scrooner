@@ -2362,6 +2362,7 @@ def resolve_for_company(
     apply_print_gates(
         conn, company_id, cells, stats, periods, concept_info, _proof_grain, RULE_ID
     )
+    # after the print gates: the Q4 hold judges the year figure that is actually served
     _hold_restated_q4(
         conn, crow[0] if crow else "", cells, stats, periods, concept_info
     )
