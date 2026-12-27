@@ -46,6 +46,12 @@ class _Cursor:
             self.rows = [
                 (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
             ]
+        elif "with other as materialized" in sql:
+            self.rows = [
+                (cid, any(u and not u.startswith("usd") for r in rows for u in r[3:]))
+                for cid in params["ids"]
+                if (rows := c.inputs.get(cid))
+            ]
         elif "select distinct cf.company_id, u.unit_name" in sql:
             self.rows = [
                 (cid, *_unit(unit))
@@ -383,6 +389,8 @@ def test_a_usd_reporter_with_only_us_dollar_inputs_is_proven_without_the_trace()
     assert _guard(USD_CO, "USD", rows, inputs) == {}
     inputs.append(_input("accounts_payable", "eur"))  # any other currency ends it
     assert _guard(USD_CO, "USD", rows, inputs) == {UNPROVEN: [1]}
+    inputs[-1] = _input("accounts_payable", "eur=")  # a unit-tag slip with a USD copy
+    assert _guard(USD_CO, "USD", rows, inputs) == {}
 
 
 def test_every_variant_of_an_input_counts():

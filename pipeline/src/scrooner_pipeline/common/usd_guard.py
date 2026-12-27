@@ -115,7 +115,27 @@ cross join lateral unnest(cf.source_value_ids) s(value_id)
 join fsn.value f on f.id = s.value_id
 where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
 """
-# every unit of every calculator input of the companies (USD reporters, so `non` is empty)
+# per company with calculator inputs: does any of them name a source in a unit that is not US dollars, shares or pure?
+# Read from the company's few such facts, so a company with none costs no lookup per input.
+FOREIGN_SOURCE_SQL = """
+with other as materialized (
+    select array_agg(f.id) as ids from core.fact f
+    join core.unit u on u.id = f.unit_id
+    where f.company_id = any(%(ids)s)
+      and upper(split_part(u.unit_name, '/', 1)) ~ '^[A-Z]{3}$'
+      and upper(split_part(u.unit_name, '/', 1)) not in ('USD', 'USN')
+)
+select cf.company_id,
+       bool_or(coalesce(cf.source_fact_ids && (select ids from other), false)
+               or (coalesce(cardinality(cf.source_fact_ids), 0) = 0 and exists (
+                       select 1 from fsn.value v where v.id = any(cf.source_value_ids) and v.uom ~ '^[A-Z]{3}(/|$)'
+                         and v.uom not like 'USD%%')))
+from analytics.canonical_fact cf
+where cf.company_id = any(%(ids)s)
+group by cf.company_id
+"""
+# every unit of every calculator input of the companies (USD reporters, so `non` is empty): the full reading, USD copies
+# included, for a company the query above flags
 ALL_INPUT_UNITS_SQL = f"""
 select distinct cf.company_id, u.unit_name, {_copies("cf.company_id")}
 from analytics.canonical_fact cf
@@ -399,14 +419,21 @@ def _company_inputs(
 
 
 def _usd_only(conn: Any, ids: list[int]) -> set[int]:
-    """The companies of `ids` whose calculator inputs carry US dollars and no other currency."""
+    """The companies of `ids` with calculator inputs, none in a currency other than US dollars."""
+    with conn.cursor() as cur:
+        cur.execute(FOREIGN_SOURCE_SQL, {"ids": ids})
+        flagged = dict(cur.fetchall())
+    usd_only = {cid for cid, other in flagged.items() if not other}
+    suspects = sorted(set(flagged) - usd_only)
+    if not suspects:
+        return usd_only
     found: dict[int, set[str]] = {}
     with conn.cursor() as cur:
-        cur.execute(ALL_INPUT_UNITS_SQL, {"ids": ids, "non": []})
+        cur.execute(ALL_INPUT_UNITS_SQL, {"ids": suspects, "non": []})
         for cid, unit, copies in cur.fetchall():
             if code := fact_currency(unit, copies):
                 found.setdefault(cid, set()).add(code)
-    return {cid for cid, codes in found.items() if codes == {"USD"}}
+    return usd_only | {cid for cid, codes in found.items() if codes == {"USD"}}
 
 
 def input_currency_holds(
@@ -452,6 +479,10 @@ def input_currency_holds(
         elif value_id in broken and is_ratio(metric):
             if cid not in non_usd or metric in neutral:
                 unlinked.append(value_id)
+    usd = sorted({values[v][0] for v in unlinked} - set(non_usd))
+    # a USD reporter with US dollar inputs only: nothing to trace, no second currency exists
+    usd_only = _usd_only(conn, usd) if usd else set()
+    unlinked = [v for v in unlinked if values[v][0] not in usd_only]
     if not unlinked:
         return holds
 
@@ -459,7 +490,6 @@ def input_currency_holds(
     inputs = _company_inputs(
         conn, sorted({values[v][0] for v in unlinked}), names, non_usd, homes
     )
-    failed = []
     for value_id in unlinked:
         cid, metric, end, label = values[value_id]
         found, complete = _trace(metric, end, label, inputs.get(cid, {}))
@@ -468,13 +498,7 @@ def input_currency_holds(
         if len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif not complete:
-            failed.append((value_id, found))
-    if failed:
-        usd = sorted({values[v][0] for v, _ in failed} - set(non_usd))
-        usd_only = _usd_only(conn, usd) if usd else set()
-        for value_id, found in failed:
-            if values[value_id][0] not in usd_only:
-                hold(value_id, UNPROVEN_INPUTS_REASON, found)
+            hold(value_id, UNPROVEN_INPUTS_REASON, found)
     return holds
 
 
