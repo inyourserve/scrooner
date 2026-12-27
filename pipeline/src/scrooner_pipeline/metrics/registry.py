@@ -762,10 +762,12 @@ def badge_for(
     netted = [f for f in flags if dp == "total_debt" and f.startswith(REPO_NET_PREFIX)]
     if netted:
         # X270: repos itemized inside a face borrowings line are taken out; the one badge says so, and names any perimeter
-        b = netted[0].replace("%3B", ";").replace("%2C", ",").replace("%25", "%")
-        if len(netted) != 1 or not badge_matches(b, d.badges):
+        taken_out = (
+            netted[0].replace("%3B", ";").replace("%2C", ",").replace("%25", "%")
+        )
+        if len(netted) != 1 or not badge_matches(taken_out, d.badges):
             raise BadgeUndecided(f"{where}: the repo-netting flag names no step")
-        return b
+        return taken_out
     perimeter = [
         "perimeter:"
         + f[len("perimeter:") :]
