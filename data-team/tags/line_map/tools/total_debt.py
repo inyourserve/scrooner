@@ -80,6 +80,21 @@ def _payables_loans():
 
 
 PAYABLES_LOANS = _payables_loans()
+# what makes an item a loan: the words loan / note / borrowing / credit facility, an interest rate, or a repayment term.
+# 'Payable on demand' alone is none of them (Dhairya 2026-12-27)
+LOAN_BASIS = {'loan_wording', 'rate', 'term'}
+BALANCE_SOURCES = {'face', 'note'}   # a period-end balance; a cash-flow amount is a movement, never the balance
+
+
+def loan_verdict(reading, face_value):
+    """'loan', 'unsplit' or 'none' for a reading: an item with no loan basis is a payable; a loan whose amount is not a
+    period-end balance of the face or a note has no amount."""
+    if reading['verdict'] == 'none' or not LOAN_BASIS & set(reading['basis'].split('+')):
+        return 'none'
+    if (reading['verdict'] != 'loan' or reading['amount_source'] not in BALANCE_SOURCES
+            or (reading['amount_source'] == 'face' and D(reading['amount']) != face_value)):
+        return 'unsplit'
+    return 'loan'
 
 
 def _interbank_lines():
@@ -1295,13 +1310,14 @@ def run(filings, vals, flloc):
             for loc_, l in inside_lines.items():
                 reading = PAYABLES_LOANS.get((f['a'], col, l['tag']))
                 with_facility.add(l['ln'])
+                verdict = reading and loan_verdict(reading, l['val'] if kind == 'own' and l['val'] is not None else vv[col].get(l['tag']))
                 if reading is None:   # not read: as the prior path has it, and listed
                     if loc_ in claimed_inside and loc_ not in main_skips: nodes.append(claimed_inside[loc_])
                     flags.append('related_payable_note_unread: ' + l['lb'].replace(';', ','))
-                elif reading['verdict'] == 'loan':
+                elif verdict == 'loan':
                     nodes.append((l['tag'], D(reading['amount']), 'NOTE', f"a loan inside '{l['lb']}': {reading['cite']}".replace(';', ',')))
                     note_badge.append(reading['wording'])
-                elif reading['verdict'] == 'unsplit':
+                elif verdict == 'unsplit':
                     unsplit.append(l['lb'])
             if unsplit:
                 out.append(dict(cik=f['cik'], accession=f['a'], filing_period=f['p'], column=kind, period_end=col, status='combined',

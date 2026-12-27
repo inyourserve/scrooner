@@ -578,7 +578,7 @@ def test_two_different_figures_both_printed_on_one_row_hold(monkeypatch):
     # 93 notes + 719 convertibles + 355 Dinar Zuz loan inside related parties' payables + 89 government loan inside other long term;
     # the 10 due to Next Communications in the same payables line has no loan wording and stays out
     ('CUEN20', '2020-12-31', '1256000'),
-    ('FTFT14', '2014-12-31', '62953622'),
+    ('FTFT14', '2014-12-31', '62978592'),
     ('CRBD25', '2025-12-31', '10906000000'), ('CRBD25', '2024-12-31', '12392000000'),
 ])
 def test_a_loan_inside_a_payables_line_is_served_and_cited(name, end, total):
@@ -616,6 +616,7 @@ def test_a_payables_line_whose_note_is_not_read_serves_as_before_and_is_listed(m
 def test_an_unread_note_keeps_the_line_the_prior_path_claims(monkeypatch):
     f = FX['FTFT14']
     monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2014-12-31', 'LongTermLoansPayable'))
+    monkeypatch.delitem(total_debt.PAYABLES_LOANS, (f['a'], '2014-12-31', 'AccruedLiabilitiesCurrent'))
     r = _columns('FTFT14')['2014-12-31']
     assert D(r['value']) == D('62953622') and 'related_payable_note_unread' in r['flags'], (r['value'], r['flags'])
 
@@ -624,7 +625,7 @@ def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
     f = FX['FTFT14']
     monkeypatch.setattr(total_debt, 'PRINTED_CAPTION', {k: v for k, v in total_debt.PRINTED_CAPTION.items() if k[0] != f['a']})
     r = _columns('FTFT14')['2014-12-31']
-    assert D(r['value']) == D('62953622'), (r['value'], r['flags'], r['parts'])
+    assert D(r['value']) == D('62978592'), (r['value'], r['flags'], r['parts'])
 
 
 # Advanced Oxygen: advances from the chief executive's company, non-interest bearing, payable on demand, never called a loan
@@ -632,3 +633,36 @@ def test_a_read_loan_is_counted_once_when_the_caption_is_not_read(monkeypatch):
 def test_a_non_interest_bearing_related_party_advance_stays_out(end, total):
     r = _columns('AOXY17')[end]
     assert D(r['value']) == D(total) and 'related_payable' not in r['flags'] and 'unsplit' not in r['flags'], (r['value'], r['flags'])
+
+
+# Dhairya 2026-12-27, three edge cases
+def _reading(monkeypatch, name, end, tag, **change):
+    key = (FX[name]['a'], end, tag)
+    monkeypatch.setitem(total_debt.PAYABLES_LOANS, key, dict(total_debt.PAYABLES_LOANS[key], **change))
+    return _columns(name)[end]
+
+
+# 1: what a note calls a loan is in, interest-bearing or not (FTFT's 24,970 non-interest loan, due on demand)
+def test_a_non_interest_loan_the_note_calls_a_loan_is_in():
+    r = _columns('FTFT14')['2014-12-31']
+    assert D(r['value']) == D('62978592') and 'AccruedLiabilitiesCurrent=24970' in r['parts'], (r['value'], r['parts'])
+
+
+# 2: the cash flow statement may classify, the amount is a period-end balance
+def test_a_cash_flow_amount_is_never_the_balance(monkeypatch):
+    r = _reading(monkeypatch, 'CUEN20', '2020-12-31', 'OtherLongTermDebtNoncurrent', amount_source='cash_flow')
+    assert r['value'] == '' and 'borrowing_inside_nonborrowing_line_unsplit: Other long term' in r['flags'], (r['value'], r['flags'])
+
+
+def test_an_amount_cited_to_the_face_is_the_printed_balance(monkeypatch):
+    r = _reading(monkeypatch, 'CUEN20', '2020-12-31', 'OtherLongTermDebtNoncurrent', amount='88000')
+    assert r['value'] == '' and 'borrowing_inside_nonborrowing_line_unsplit' in r['flags'], (r['value'], r['flags'])
+
+
+# 3: 'payable on demand' is a repayment term only with loan wording or a rate
+@pytest.mark.parametrize(('basis', 'total'), [
+    ('on_demand', '252398'), ('loan_wording+on_demand', '349123'), ('rate+on_demand', '349123'), ('term', '349123'),
+])
+def test_payable_on_demand_alone_is_not_a_loan(monkeypatch, basis, total):
+    r = _reading(monkeypatch, 'AOXY17', '2017-06-30', 'DueToRelatedPartiesCurrent', verdict='loan', amount='96725', amount_source='face', basis=basis)
+    assert D(r['value']) == D(total), (r['value'], r['flags'])
