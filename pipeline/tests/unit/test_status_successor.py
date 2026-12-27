@@ -165,9 +165,9 @@ def test_the_nightly_rechecks_a_delisted_company_that_files_again(
         _company(conn, GONE, index=[("8-K", recent)], status="delisted")
         _company(conn, RECENT, index=[("10-Q", recent)])  # active: the 10-Q branch
     block = re.search(
-        r"\nDELISTING_CIKS=\$\(.*?<<'PY'\n(.*?)\nPY\n", SCRIPT.read_text(), re.S
+        r"\nWATCH_CIKS=\$\(.*?<<'PY'\n(.*?)\nPY\n", SCRIPT.read_text(), re.S
     )
-    assert block, "DELISTING_CIKS heredoc not found"
+    assert block, "WATCH_CIKS heredoc not found"
     out = subprocess.run(
         [sys.executable, "-c", block.group(1)],
         capture_output=True,
@@ -251,3 +251,152 @@ def test_dry_run_prints_the_rows_and_writes_nothing(isolated_database_url, monke
             "select count(*) from core.company where status_reason is not null or status_as_of is not null"
         ).fetchone()[0]
     assert written == 0
+
+
+G, H, I, J, K, L, M, N = (f"{n:010d}" for n in range(21, 29))
+
+
+def _switch_population(url: str) -> None:
+    """G: delisted, the new rule un-flags it (successor notice). H: active, plain Form 15 (existing transition).
+    I: active fund (new rule: stale). J: active, newer 10-Q in the index only. K: report-only, delisted with a new
+    10-Q. L: active, last core filing years old, the index has a new one (new rule keeps it, earlier rule: stale). M: delisted, core.filing has a 10-Q after the Form 15 (an
+    un-flag under both rules). N: report-only, active, nothing changes."""
+    with psycopg.connect(url) as conn:
+        _company(
+            conn,
+            G,
+            core=[("10-Q", D(2026, 11, 9)), ("15-12G", D(2026, 12, 14))],
+            index=[("8-K12B", D(2026, 12, 1))],
+            status="delisted",
+        )
+        _company(conn, H, core=[("10-Q", D(2026, 5, 1)), ("15-12G", D(2026, 8, 10))])
+        _company(
+            conn, I, core=[("10-K", D(2025, 9, 23))], index=[("N-CSRS", D(2026, 11, 20))]
+        )
+        _company(
+            conn, J, core=[("10-Q", D(2026, 5, 1))], index=[("10-Q", D(2026, 11, 1))]
+        )
+        _company(conn, K, index=[("10-Q", D(2026, 11, 2))], status="delisted")
+        _company(
+            conn, L, core=[("10-K", D(2023, 1, 5))], index=[("10-Q", D(2026, 11, 3))]
+        )
+        _company(
+            conn,
+            M,
+            core=[("15-12G", D(2026, 8, 10)), ("10-Q", D(2026, 11, 4))],
+            status="delisted",
+        )
+        _company(conn, N, core=[("10-Q", D(2026, 11, 5))])
+
+
+def _cli(url, monkeypatch, tmp_path, *args):
+    monkeypatch.setattr(_FakeSEC, "cover", "common")
+    monkeypatch.setattr(st, "SECClient", _FakeSEC)
+    monkeypatch.setattr(job, "get_connection", lambda: psycopg.connect(url))
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    ciks = ",".join((G, H, I, J, K, L, M, N))
+    result = CliRunner().invoke(job.app, ["update-status", "--ciks", ciks, *args])
+    assert result.exit_code == 0, result.output
+    with psycopg.connect(url) as conn:
+        rows = conn.execute("select cik, status, status_reason from core.company")
+        got = {cik: (s, reason) for cik, s, reason in rows.fetchall()}
+    return got, summary.read_text() if summary.exists() else ""
+
+
+@pytest.mark.integration
+def test_held_run_writes_only_what_the_earlier_rule_wrote(
+    isolated_database_url, monkeypatch, tmp_path
+):
+    _switch_population(isolated_database_url)
+    got, summary = _cli(
+        isolated_database_url,
+        monkeypatch,
+        tmp_path,
+        "--hold-new-changes",
+        "--report-only-ciks",
+        f"{K},{N}",
+    )
+    assert got[M] == ("delisted", None)
+    assert got[N] == ("active", None)
+    assert got[G] == ("delisted", None)
+    assert got[I] == ("active", None)
+    assert got[K] == ("delisted", None)
+    # an existing transition is written, and agreeing rows carry the earlier rule's reason
+    assert got[H] == ("delisted", "form_15_common_stock_confirmed")
+    assert got[J] == ("active", "filed:2026-05-01")
+    # the new rule keeps L active where the earlier one would have written stale: status untouched
+    assert got[L] == ("active", "filed:2026-11-03")
+    for cik, to, accession in (
+        (G, "delisted | active", f"{G}-r-0"),
+        (I, "active | stale", f"{I}-r-0"),
+        (K, "delisted | active", f"{K}-r-0"),
+        (M, "delisted | active", f"{M}-c-1"),
+    ):
+        assert f"| {cik} | CO {cik} | {to} | {accession} |" in summary
+    assert not any(c in summary for c in (H, J, L, N))
+
+
+@pytest.mark.integration
+def test_without_the_hold_every_change_is_written(
+    isolated_database_url, monkeypatch, tmp_path
+):
+    _switch_population(isolated_database_url)
+    got, summary = _cli(isolated_database_url, monkeypatch, tmp_path)
+    assert got[G][0] == "active" and got[I][0] == "stale" and got[K][0] == "active"
+    assert got[H] == ("delisted", "form_15_common_stock_confirmed")
+    assert summary == ""
+
+
+FAKE_UV = """#!/usr/bin/env bash
+if [ "$2" = python3 ]; then
+  code=$(cat)
+  case "$code" in
+    *DEREGISTRATION_FORMS*) echo "0000000001" ;;
+    *REGISTERED_FUND_REPORT_FORMS*) echo "0000000002,0000000003" ;;
+    *) echo "0000000003" ;;
+  esac
+  exit 0
+fi
+echo "$*" >> "$FAKE_LOG"
+"""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("switch", [None, "", "off", "true", "ON", "on"])
+def test_only_the_exact_value_on_lets_the_nightly_write_new_changes(tmp_path, switch):
+    uv = tmp_path / "uv"
+    uv.write_text(FAKE_UV)
+    uv.chmod(0o755)
+    log = tmp_path / "calls.log"
+    env = {
+        **os.environ,
+        "REPROCESS_PATH_PREFIX": str(tmp_path),
+        "REPROCESS_SHARDS": "1",
+        "STAGE_TIMEOUT_SECS": "0",
+        "FAKE_LOG": str(log),
+    }
+    env.pop("STATUS_UNFLAG_APPLY", None)
+    if switch is not None:
+        env["STATUS_UNFLAG_APPLY"] = switch
+    out = subprocess.run(
+        ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+    calls = log.read_text().splitlines()
+    identity = next(c for c in calls if "scrooner-normalize identity" in c)
+    status = next(c for c in calls if "update-status" in c).split("update-status ")[1]
+    if switch == "on":
+        assert identity.endswith("--ciks 0000000001,0000000002,0000000003")
+        assert status == "--ciks 0000000001,0000000002,0000000003"
+    else:
+        assert identity.endswith("--ciks 0000000001")
+        # 3 is in the main selection; 2 is watched only
+        assert status == (
+            "--ciks 0000000001,0000000002,0000000003 --hold-new-changes "
+            "--report-only-ciks 0000000002"
+        )
+    workflow = SCRIPT.parents[2] / ".github" / "workflows" / "pipeline-refresh.yml"
+    assert "STATUS_UNFLAG_APPLY: ${{ vars.STATUS_UNFLAG_APPLY || 'off' }}" in (
+        workflow.read_text()
+    )

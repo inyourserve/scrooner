@@ -352,15 +352,56 @@ def _deregistration_overridden_by_successor_notice(
     )
 
 
+def _evidence_accessions(
+    conn: psycopg.Connection, wanted: list[tuple[str, set[str], date | None]]
+) -> list[str | None]:
+    """For each (cik, forms, filing_date): the accession of that filing, from the index or core.filing."""
+    if not wanted:
+        return []
+    ciks = sorted({c for c, _, _ in wanted})
+    forms = sorted(set().union(*(f for _, f, _ in wanted)))
+    dates = sorted({d for _, _, d in wanted if d is not None})
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select d.cik, d.form, d.filing_date, d.accession_number
+            from raw.sec_filing_documents d
+            where d.cik = any(%s) and d.form = any(%s) and d.filing_date = any(%s)
+            union all
+            select c.cik, f.form, f.filing_date, f.accession_number
+            from core.filing f join core.company c on c.id = f.company_id
+            where c.cik = any(%s) and f.form = any(%s) and f.filing_date = any(%s)
+            """,
+            (ciks, forms, dates) * 2,
+        )
+        rows = cur.fetchall()
+    return [
+        next(
+            (a for c, f, d, a in rows if c == cik and f in wanted_forms and d == filed),
+            None,
+        )
+        for cik, wanted_forms, filed in wanted
+    ]
+
+
 def update_status(
     conn: psycopg.Connection,
     ciks: set[str],
     as_of: date | None = None,
     dry_run: bool = False,
+    hold_new_changes: bool = False,
+    report_only_ciks: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """A company whose status depends on a Form 15 cover page that could not be
     read keeps its current row, and its CIK is listed in `cover_page_unread`.
-    `dry_run` writes nothing and returns the rows in `would_write`."""
+    `dry_run` writes nothing and returns the rows in `would_write`.
+
+    `hold_new_changes` (the nightly while STATUS_UNFLAG_APPLY is not on): each company is judged twice, by the
+    earlier rule (core.filing dates only, no successor notice, no fund report) and by the current one. A status
+    change is HELD, nothing written for the company, when it leaves 'delisted' (any un-flag) or when the earlier
+    rule would not have made it; held rows come back in `held`. Where both rules agree, the earlier rule's row is
+    written, so the nightly writes what it wrote before. `report_only_ciks` (companies only the new selection
+    picks up) are never written; their status changes are listed in `held` too."""
     as_of = as_of or date.today()
     with conn.cursor() as cur:
         cur.execute(
@@ -373,6 +414,7 @@ def update_status(
 
     company_ids = list(company_id_by_cik.values())
     latest_by_company = _load_latest_filing_dates(conn, company_ids)
+    core_latest_by_company = dict(latest_by_company)
     for cid, filed in _load_latest_index_dates(
         conn, company_ids, QUALIFYING_FORMS
     ).items():
@@ -391,6 +433,7 @@ def update_status(
         )
 
     rows = []
+    held: list[dict[str, Any]] = []
     unread: list[str] = []
     stats: dict[str, Any] = {
         "considered": 0,
@@ -438,14 +481,53 @@ def update_status(
         if successor_notice:
             reason = f"successor_notice:{successor_notice.isoformat()};{reason}"
         stats[status] += 1
-        rows.append(
-            {
-                "company_id": company_id,
-                "status": status,
-                "status_as_of": as_of,
-                "status_reason": reason,
-            }
-        )
+        row = {
+            "company_id": company_id,
+            "status": status,
+            "status_as_of": as_of,
+            "status_reason": reason,
+        }
+        current = current_status[company_id]
+        report_only = cik in report_only_ciks
+        if hold_new_changes or report_only:
+            core_latest = core_latest_by_company.get(company_id)
+            old_status, old_reason = compute_status(
+                core_latest,
+                as_of,
+                company_id in deregistered_company_ids
+                and not _deregistration_overridden_by_later_filing(core_latest, form15),
+            )
+            if status != current and (
+                report_only or current == "delisted" or status != old_status
+            ):
+                evidence: tuple[set[str], date | None]
+                if successor_notice:
+                    evidence = (SUCCESSOR_NOTICE_FORMS, successor_notice)
+                elif reason.startswith("registered_fund_report"):
+                    evidence = (
+                        REGISTERED_FUND_REPORT_FORMS,
+                        fund_by_company[company_id],
+                    )
+                elif status == "delisted":
+                    evidence = (DEREGISTRATION_FORMS, form15)
+                else:
+                    evidence = (QUALIFYING_FORMS, latest)
+                held.append(
+                    {
+                        "cik": cik,
+                        "company_id": company_id,
+                        "current_status": current,
+                        "status": status,
+                        "status_reason": reason,
+                        "evidence": evidence,
+                    }
+                )
+                continue
+            if report_only:
+                continue
+            if status == old_status:
+                row["status_reason"] = old_reason
+        rows.append(row)
 
     if rows and not dry_run:
         with conn.cursor() as cur:
@@ -459,10 +541,15 @@ def update_status(
             )
         conn.commit()
 
+    accessions = _evidence_accessions(conn, [(h["cik"], *h["evidence"]) for h in held])
+    for h, accession in zip(held, accessions):
+        del h["evidence"]
+        h["evidence_accession"] = accession
     if unread:
         logger.warning("company_master.status.cover_page_unread", ciks=unread)
     logger.info("company_master.status.done", **stats)
     stats["cover_page_unread"] = unread
+    stats["held"] = held
     if dry_run:
         cik_by_id = {cid: cik for cik, cid in company_id_by_cik.items()}
         stats["would_write"] = [

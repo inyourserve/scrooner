@@ -1,6 +1,7 @@
 """Typer CLI for Company Master (doc 13). Day 1: `update-identity` (Stage 4a-1)."""
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -131,6 +132,14 @@ def update_status_cmd(
         "--dry-run",
         help="Print the rows that would be written; write nothing. Still reads Form 15 cover pages from SEC.",
     ),
+    hold_new_changes: bool = typer.Option(
+        False,
+        "--hold-new-changes",
+        help="Unattended runs: do not write an un-flag or a status change only the new rules make; list it.",
+    ),
+    report_only_ciks: str = typer.Option(
+        None, help="Comma-separated CIKs of --ciks that are listed and never written."
+    ),
 ) -> None:
     """Stage 4a-3: infer core.company.status (active/stale/unknown) from
     core.filing's own filing-recency."""
@@ -138,7 +147,39 @@ def update_status_cmd(
         {c.strip().zfill(10) for c in ciks.split(",")} if ciks else _load_golden_ciks()
     )
     with get_connection() as conn:
-        stats = update_status(conn, target_ciks, dry_run=dry_run)
+        stats = update_status(
+            conn,
+            target_ciks,
+            dry_run=dry_run,
+            hold_new_changes=hold_new_changes,
+            report_only_ciks={
+                c.strip().zfill(10) for c in (report_only_ciks or "").split(",") if c
+            },
+        )
+        names = {}
+        if stats["held"]:
+            names = dict(
+                conn.execute(
+                    "select id, company_name from core.company where id = any(%s)",
+                    ([h["company_id"] for h in stats["held"]],),
+                ).fetchall()
+            )
+    held = stats.pop("held")
+    if held:
+        lines = [
+            "### Status changes NOT written (STATUS_UNFLAG_APPLY is not on)",
+            "",
+            "| CIK | company | from | to | evidence accession |",
+            "|---|---|---|---|---|",
+        ] + [
+            f"| {h['cik']} | {names[h['company_id']]} | {h['current_status']} | {h['status']} "
+            f"| {h['evidence_accession']} |"
+            for h in held
+        ]
+        typer.echo("\n".join(lines))
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as f:
+                f.write("\n".join(lines) + "\n")
     for row in stats.pop("would_write", []):
         typer.echo(
             f"would write {row['cik']} company_id={row['company_id']} "

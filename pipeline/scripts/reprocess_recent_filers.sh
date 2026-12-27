@@ -89,24 +89,38 @@ DELISTING_CIKS=$(LOOKBACK_DAYS="$LOOKBACK_DAYS" uv run python3 - <<'PY'
 import os
 import psycopg
 from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.company_master.status import DEREGISTRATION_FORMS
+conn = psycopg.connect(settings.database_url)
+cur = conn.cursor()
+cur.execute(
+    """
+    select distinct d.cik
+    from raw.sec_filing_documents d
+    where d.filing_date >= current_date - make_interval(days => %s)
+      and d.form = any(%s)
+    """,
+    (int(os.environ["LOOKBACK_DAYS"]), list(DEREGISTRATION_FORMS)),
+)
+print(','.join(r[0] for r in cur.fetchall()))
+PY
+)
+
+# What only the successor/fund rules look at (2026-12-27): a 'delisted' company is in no other selection (all
+# require status='active'), so a later report or successor notice would never be looked at again; a fund report
+# changes an active one. With STATUS_UNFLAG_APPLY off (the default) these are listed and never written.
+WATCH_CIKS=$(LOOKBACK_DAYS="$LOOKBACK_DAYS" uv run python3 - <<'PY'
+import os
+import psycopg
+from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.company_master.status import (
-    DEREGISTRATION_FORMS,
     QUALIFYING_FORMS,
     REGISTERED_FUND_REPORT_FORMS,
     SUCCESSOR_NOTICE_FORMS,
 )
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
-# Second and third branches (2026-12-27): a 'delisted' company is in no other
-# selection below (all require status='active'), so a later report or successor
-# notice would never be looked at again; a fund report changes an active one.
 cur.execute(
     """
-    select d.cik
-    from raw.sec_filing_documents d
-    where d.filing_date >= current_date - make_interval(days => %(days)s)
-      and d.form = any(%(deregistration)s)
-    union
     select d.cik
     from raw.sec_filing_documents d
     join core.company c on c.cik = d.cik
@@ -122,7 +136,6 @@ cur.execute(
     """,
     {
         "days": int(os.environ["LOOKBACK_DAYS"]),
-        "deregistration": list(DEREGISTRATION_FORMS),
         "resumed": list(QUALIFYING_FORMS | SUCCESSOR_NOTICE_FORMS),
         "fund": list(REGISTERED_FUND_REPORT_FORMS),
     },
@@ -130,6 +143,13 @@ cur.execute(
 print(','.join(r[0] for r in cur.fetchall()))
 PY
 )
+
+# STATUS_UNFLAG_APPLY (repository variable): only the exact value "on" lets the unattended run write an un-flag
+# or a status change that only the new rules make.
+if [ "${STATUS_UNFLAG_APPLY:-}" = "on" ]; then
+  DELISTING_CIKS=$(printf '%s,%s' "$DELISTING_CIKS" "$WATCH_CIKS" | tr ',' '\n' | awk 'NF' | sort -u | paste -sd, -)
+  WATCH_CIKS=""
+fi
 
 if [ -n "$DELISTING_CIKS" ]; then
   N_DELISTING=$(echo "$DELISTING_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
@@ -270,10 +290,20 @@ PY
 # so a day with zero 10-K/10-Q filings but a real Form 15 filing still gets
 # its status checked.
 STATUS_CIKS=$(printf '%s,%s' "$CIKS" "$DELISTING_CIKS" | tr ',' '\n' | awk 'NF' | sort -u | paste -sd, -)
+STATUS_FLAGS=()
+if [ "${STATUS_UNFLAG_APPLY:-}" != "on" ]; then
+  STATUS_FLAGS=(--hold-new-changes)
+  # watched companies the main selection does not already hold are listed only
+  REPORT_ONLY=$(comm -23 <(echo "$WATCH_CIKS" | tr ',' '\n' | awk 'NF' | sort -u) <(echo "$STATUS_CIKS" | tr ',' '\n' | awk 'NF' | sort -u) | paste -sd, -)
+  if [ -n "$REPORT_ONLY" ]; then
+    STATUS_FLAGS+=(--report-only-ciks "$REPORT_ONLY")
+    STATUS_CIKS=$(printf '%s,%s' "$STATUS_CIKS" "$REPORT_ONLY" | tr ',' '\n' | awk 'NF' | sort -u | paste -sd, -)
+  fi
+fi
 if [ -n "$STATUS_CIKS" ]; then
   N_STATUS=$(echo "$STATUS_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
   echo "reprocess_recent_filers: refreshing status for ${N_STATUS} companies"
-  uv run scrooner-company-master update-status --ciks "$STATUS_CIKS"
+  uv run scrooner-company-master update-status --ciks "$STATUS_CIKS" ${STATUS_FLAGS[@]+"${STATUS_FLAGS[@]}"}
 fi
 
 if [ -z "$CIKS" ]; then
