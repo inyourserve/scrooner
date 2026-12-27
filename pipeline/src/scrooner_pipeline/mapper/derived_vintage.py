@@ -1117,7 +1117,8 @@ def net_change_gated(
                     )
                 gated = (s, end) in gates and prior in gates
                 if (
-                    hit.value is not None
+                    year.value is not None
+                    and nine.value is not None
                     and (end - s).days >= 350  # the year less nine months: a Q4
                     and {fx_basis(year.value, s, end), fx_basis(nine.value, *prior)}
                     == {"includes", "excludes"}
