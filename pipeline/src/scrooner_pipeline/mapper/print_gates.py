@@ -12,12 +12,13 @@ from typing import Any
 import psycopg
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
+from scrooner_pipeline.common.printed_captions import read_captions
 from scrooner_pipeline.common.print_rules import (
     CAPEX_CAPTION_NOT_PURCHASE,
     CAPEX_NET_OF_DISPOSALS,
-    FILING_READ_CAPTIONS,
     capex_type_caption,
     CAPEX_PURCHASE_ELEMENTS,
+    CAPTION_UNREAD,
     caption_sales,
     NO_REVENUE_LINE,
     NOT_RESOLVED,
@@ -368,7 +369,8 @@ def _quarters_of(start: date | None, end: date) -> int:
 
 def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
     """Per cell, its source lines: accession, element, value, end, quarters, the face captions of the cash flow
-    statement ('captions'), those that are the filing's own words ('printed') and the cited id."""
+    statement ('captions'), those known to be the page's words ('printed': the filing read, else FSN labels that are not
+    the element's own), whether only the element's label is held ('unread') and the cited id."""
     fact_ids = sorted({i for c in cells for i in c.get("source_fact_ids") or []})
     value_ids = sorted({i for c in cells for i in c.get("source_value_ids") or []})
     facts, values = {}, {}
@@ -421,7 +423,8 @@ def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
     for row in sources:
         items = []
         for acc, tag, value, end, qtrs, kind, source_id in row:
-            read = FILING_READ_CAPTIONS.get((acc, tag))
+            face = sorted(captions.get((acc, tag), ()))
+            seen = read_captions(acc, tag, value) or sorted(printed.get((acc, tag), ()))
             items.append(
                 {
                     "acc": acc,
@@ -431,8 +434,9 @@ def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
                     "qtrs": qtrs,
                     "kind": kind,
                     "id": source_id,
-                    "captions": sorted(captions.get((acc, tag), ())),
-                    "printed": [read] if read else sorted(printed.get((acc, tag), ())),
+                    "captions": face,
+                    "printed": seen,
+                    "unread": not seen and any(face),
                 }
             )
         out.append(items)
@@ -444,9 +448,8 @@ def _net_sources(conn, cells: list[dict]) -> dict[int, list[dict]]:
     out = {}
     for i, items in enumerate(_capex_sources(conn, cells)):
         for x in items:
-            read = FILING_READ_CAPTIONS.get((x["acc"], x["tag"]))
-            if read and CAPEX_CAPTION_GATE:  # landed with X275, off until then
-                x["captions"] = [read]
+            if CAPEX_CAPTION_GATE:  # landed with X275: the page's words only
+                x["captions"] = x["printed"]
             # net only when every face caption of the element in that filing nets the two sides
             x["net"] = bool(x["captions"]) and all(
                 map(capex_net_of_disposals, x["captions"])
@@ -697,8 +700,9 @@ def capex_caption_verdicts(
     conn: psycopg.Connection, cells: list[dict], periods: dict
 ) -> dict[int, tuple[str, dict | None, str]]:
     """X275. cell index -> (why, replacement, how) for capex cells citing a line whose printed caption is not
-    capex-type. how: 'derived' (replacement: the sum of the other lines) or 'held' (None). A line with no printed
-    caption in the store (filing not held, not on the face, or only the element's label) is not judged."""
+    capex-type, or is not known. how: 'derived' (replacement: the sum of the other lines), 'held' or 'unread' (None).
+    'unread': the store holds only the element's label and nobody has read the page. A line with no cash flow face
+    caption at all (filing not held, or not a face line) is not judged."""
     if not CAPEX_CAPTION_GATE:
         return {}
     out: dict[int, tuple[str, dict | None, str]] = {}
@@ -709,6 +713,13 @@ def capex_caption_verdicts(
             if x["printed"] and not any(map(capex_type_caption, x["printed"]))
         ]
         if not bad:
+            unread = [x for x in items if x["unread"]]
+            if unread:
+                out[i] = (
+                    f"the printed caption of {unread[0]['tag']} in {unread[0]['acc']} has not been read",
+                    None,
+                    "unread",
+                )
             continue
         why = f"the cash flow line of {bad[0]['acc']} reads '{bad[0]['printed'][0]}'"
         out[i] = (why, None, "held")
@@ -778,7 +789,8 @@ def apply_print_gates(
         if replacement:
             cells[rest[k]].update(replacement)
         else:
-            refused[rest[k]] = (CAPEX_CAPTION_NOT_PURCHASE, why)
+            reason = CAPTION_UNREAD if how == "unread" else CAPEX_CAPTION_NOT_PURCHASE
+            refused[rest[k]] = (reason, why)
         stats[f"capex_caption_{how}"] = stats.get(f"capex_caption_{how}", 0) + 1
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])

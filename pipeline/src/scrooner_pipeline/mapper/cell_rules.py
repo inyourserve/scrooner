@@ -24,6 +24,7 @@ from scrooner_pipeline.common.print_rules import (  # noqa: F401 (names_capex_as
     ASSET_NAMED,
     CAPEX_CAPTION_NOT_PURCHASE,
     CAPEX_NET_OF_DISPOSALS,
+    CAPTION_UNREAD,
     names_capex_asset,
 )
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
@@ -863,6 +864,7 @@ X272_REASONS = {
 # X275 (2026-12-27): capex by its printed caption. The rule itself is common/print_rules.capex_type_caption.
 X275_REASONS = {
     CAPEX_CAPTION_NOT_PURCHASE: "a line counted as capex is not printed in the filing as a purchase of property or development spending",
+    CAPTION_UNREAD: "the wording the filing prints for a line counted as capex has not been read",
 }
 # every hold the display gate shows as not yet verified
 HELD_REASONS = {**X243_REASONS, **X253_REASONS, **X272_REASONS, **X275_REASONS}

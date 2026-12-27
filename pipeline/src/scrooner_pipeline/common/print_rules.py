@@ -106,6 +106,8 @@ def names_capex_asset(label: str | None) -> bool:
 # (IVT's 'Other liabilities' tagged PaymentsForProceedsFromProductiveAssets; Ambow's 'Purchase of other non-current
 # assets' tagged PaymentsToAcquireOtherProductiveAssets).
 CAPEX_CAPTION_NOT_PURCHASE = "capex_caption_not_purchase"
+# FSN stores only the element's label for a counted line and nobody has read the filing page: not known to be capex
+CAPTION_UNREAD = "caption_unread"
 # words that hold a word of ASSET_NAMED and name no asset, and lease financing
 _NO_ASSET_WORDS = re.compile(
     r"return (of|on) capital|working capital|capital stock|capital contributions?|contributions? (of|to) capital|"
@@ -120,35 +122,6 @@ _NOT_OWN_ASSET = re.compile(
 _ONLY_SOLD = re.compile(
     r"^\W*((gross |cash |net )?proceeds\b|(net )?sales? of\b|dispositions?\b)"
 )
-# A caption read in the filing's printed document where FSN stores only the element's taxonomy label (FILING-CHECKED,
-# 2026-12-27: each filing's statement of cash flows). All are PaymentsForProceedsFromProductiveAssets lines.
-# InvenTrust: the 10-Qs' HTML. First Interstate and Radian: .runs/2026-12-27-x272-caption-unread-readings.json.
-FILING_READ_CAPTIONS = {
-    (accession, "PaymentsForProceedsFromProductiveAssets"): caption
-    for accession, caption in (
-        ("0001307748-14-000015", "Other (assets) liabilities"),
-        ("0001307748-14-000018", "Other liabilities (assets)"),
-        ("0001307748-14-000021", "Other liabilities (assets)"),
-        ("0001307748-15-000012", "Other liabilities"),
-        ("0001307748-15-000016", "Other liabilities"),
-        ("0001307748-15-000022", "Other liabilities"),
-        ("0001307748-16-000059", "Other (assets) liabilities"),
-        ("0000860413-22-000134", "Capital expenditures, net of sales"),
-        ("0000860413-22-000191", "Capital expenditures, net of sales"),
-        ("0000860413-22-000202", "Capital expenditures, net of sales"),
-        ("0000860413-23-000087", "Capital expenditures, net of sales"),
-        ("0000860413-23-000171", "Capital expenditures, net of sales"),
-        ("0000860413-23-000186", "Capital expenditures, net of sales"),
-        ("0000860413-24-000066", "Capital expenditures, net of sales"),
-        ("0000860413-24-000118", "Capital expenditures, net of sales"),
-        ("0000860413-24-000130", "Capital expenditures, net of sales"),
-        ("0000860413-25-000060", "Capital expenditures, net of sales"),
-        ("0000860413-25-000117", "Capital expenditures, net of sales"),
-        ("0000860413-25-000165", "Capital expenditures, net of sales"),
-        ("0000890926-21-000037", "Purchases of property and equipment"),
-        ("0000890926-21-000092", "Purchases of property and equipment"),
-    )
-}
 
 
 def capex_type_caption(caption: str | None) -> bool:

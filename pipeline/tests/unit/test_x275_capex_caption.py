@@ -13,8 +13,10 @@ from decimal import Decimal
 
 import pytest
 import test_x272_capex_net as x272
+from scrooner_pipeline.common import printed_captions
 from scrooner_pipeline.common.print_rules import (
     CAPEX_CAPTION_NOT_PURCHASE,
+    CAPTION_UNREAD,
     CAPEX_NET_OF_DISPOSALS,
     capex_type_caption,
 )
@@ -278,20 +280,54 @@ def test_ambow_fy2017_holds(world):
 @pytest.mark.integration
 @pytest.mark.usefixtures("derived_on")
 @pytest.mark.parametrize(
-    "accession,caption",
+    "accession,caption,value",
     [
-        # RDN Q3 2020: the page prints 'Purchases of property and equipment', FSN stores the element label
-        ("0000890926-21-000102", STANDARD),
-        ("x275-plain", "Purchases of property and equipment"),
+        # RDN: the page prints 'Purchases of property and equipment', FSN stores the element label; the read is stored
+        ("0000890926-21-000102", STANDARD, 14723000),
+        ("x275-plain", "Purchases of property and equipment", 14723000),
     ],
 )
-def test_rdn_plain_purchases_unchanged(world, accession, caption):
+def test_rdn_plain_purchases_unchanged(world, accession, caption, value):
     ids = _filing(
-        world, accession, [(PRODUCTIVE, caption, 14723000)], date(2020, 9, 30), 3
+        world, accession, [(PRODUCTIVE, caption, value)], date(2020, 9, 30), 3
     )
-    cell, stats = _gate(world, date(2020, 1, 1), date(2020, 9, 30), 14723000, ids)
-    assert (cell["value"], cell["value_source"]) == (14723000, "fsn_xbrl")
+    cell, stats = _gate(world, date(2020, 1, 1), date(2020, 9, 30), value, ids)
+    assert (cell["value"], cell["value_source"]) == (value, "fsn_xbrl")
     assert stats["blanks"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("derived_on")
+def test_element_label_with_no_read_holds_as_unread(world):
+    ids = _filing(
+        world, "x275-unread", [(PRODUCTIVE, STANDARD, 500)], date(2022, 12, 31), 4
+    )
+    cell, stats = _gate(world, date(2022, 1, 1), date(2022, 12, 31), 500, ids)
+    assert cell is None and _reasons(stats) == [CAPTION_UNREAD]
+    assert CAPTION_UNREAD in cell_rules.HELD_REASONS
+    assert stats["capex_caption_unread"] == 1
+
+
+def test_a_machine_read_row_counts_only_on_the_lines_own_figure(tmp_path, monkeypatch):
+    head = "accession,cik,tag,printed_caption,header,row,face_row,source\n"
+    (tmp_path / "printed_caption.csv").write_text(
+        head + "a-reviewed,1,T,Reviewed words,h,1,Reviewed words | 5,u\n"
+    )
+    import gzip
+
+    with gzip.open(tmp_path / "printed_caption_read.csv.gz", "wt") as fh:
+        fh.write(head)
+        fh.write('a-machine,1,T,Machine words,h,1,"Machine words | (9,500)",u\n')
+        fh.write('a-reviewed,1,T,Other words,h,1,"Other words | 5",u\n')
+    monkeypatch.setattr(printed_captions, "RULES", tmp_path)
+    printed_captions._store.cache_clear()
+    try:
+        read = printed_captions.read_captions
+        assert read("a-machine", "T", Decimal(9500000)) == ["Machine words"]
+        assert read("a-machine", "T", Decimal(9400000)) == []
+        assert read("a-reviewed", "T", Decimal(5)) == ["Reviewed words"]
+    finally:
+        printed_captions._store.cache_clear()
 
 
 @pytest.mark.integration
