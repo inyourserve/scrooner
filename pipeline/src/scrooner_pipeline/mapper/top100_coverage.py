@@ -2701,7 +2701,7 @@ def load_x243_holds(
         return out
     with rf.open_rows(resolver_dir, tickers) as rows:
         for r in rows:
-            for code in cr.X243_REASONS.keys() & set((r.get("flags") or "").split(";")):
+            for code in cr.HELD_REASONS.keys() & set((r.get("flags") or "").split(";")):
                 out[(r["ticker"], r["data_point"])].append(
                     (date.fromisoformat(r["period_end"]), code)
                 )
@@ -3423,7 +3423,7 @@ def hold_x243(r: dict[str, Any]) -> None:
     if code:
         r["class"] = "HELD"
         r["reason_code"] = code
-        r["reason"] = f"not yet verified: {cr.X243_REASONS[code]} ({code})"
+        r["reason"] = f"not yet verified: {cr.HELD_REASONS[code]} ({code})"
         r["_stated_zero"] = False
 
 
