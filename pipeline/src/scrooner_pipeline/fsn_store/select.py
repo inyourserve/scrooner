@@ -119,6 +119,7 @@ REASONS = {
     "conflicting_values_in_filing": ("filer_error", "tag_mapper"),
     "mixed_vintage_inputs": ("period", "period_engineer"),
     "q4_basis_mismatch": ("period", "period_engineer"),
+    "cash_roll_tie_miss": ("period", "period_engineer"),  # X274
     "no_basis_witness": ("period", "period_engineer"),
     "no_prior_quarter_end": ("period", "period_engineer"),
     "derived_quarter_fails_residual_guard": ("period", "period_engineer"),
@@ -166,6 +167,7 @@ REASON_TEXT = {
     "latest_copy_fails_identity": "The latest filing that prints this value fails an arithmetic check of its statement column; an older copy is not used instead.",
     "conflicting_values_in_filing": "The filing prints two different values for this line and period.",
     "mixed_vintage_inputs": "The quarter would subtract year-to-date values from filings with a restatement between them.",
+    "cash_roll_tie_miss": "The net change in cash that can be read or added up from the filings does not equal the change in the cash balances they state (rule X274).",
     "q4_basis_mismatch": "The fourth quarter would subtract nine months from the year where one figure includes the effect of exchange rates on cash and the other excludes it.",
     "no_basis_witness": "The later filing re-prints no earlier period of this line, so the two year-to-date values cannot be shown to be on one basis.",
     "no_prior_quarter_end": "The prior year-to-date value needed to compute this quarter is not printed.",

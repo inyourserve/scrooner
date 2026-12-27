@@ -944,10 +944,10 @@ def net_change_gated(
                 older = _best(readings(cols[f], s, e, f))
                 if older is None or older.value == best.value:
                     continue
-                if (older.fx is not None or older.discontinued is not None) and (
-                    older.value not in rolls(s, e, order[0])[1]
-                ):
-                    break  # a sum we add up serves only on an exact tie with the latest column
+                if (
+                    older.fx is not None or older.discontinued is not None
+                ) and older.miss:
+                    break  # a sum we add up serves only on an exact tie
                 finer = _rounding(older.value) < _rounding(best.value)
                 if not finer or abs(older.value - best.value) * 2 > scale:
                     break  # restated since, or the same figure no finer
@@ -1217,7 +1217,356 @@ def net_change_gated(
     return summed, badge, False
 
 
+# ---- X274: every served net_change_in_cash cell ties the cash it states (doc 02, founder rule) ----
+def _without_cash_tagged_as_fx(facts: list[tuple]) -> list[tuple]:
+    """An "FX" fact that equals the cash balance at its period's end or opening is that balance under the wrong element
+    (TKLS, ZIVO 10-Qs of 2024), not an FX effect."""
+    on_day: dict[date, set[Decimal]] = {}
+    for tag, _, e, v, *_ in facts:
+        if tag in CASH_BALANCE_TAGS and v:
+            on_day.setdefault(e, set()).add(v)
+
+    def balance(v: Decimal, days: tuple[date, ...]) -> bool:
+        return bool(v) and any(v in on_day.get(d, ()) for d in days)
+
+    kept = [
+        r
+        for r in facts
+        if not (
+            r[0].startswith(FX_PREFIX)
+            and balance(r[3], (r[2], *(r[1] - timedelta(days=b) for b in (1, 0, 2, 3))))
+        )
+    ]
+    if not isinstance(facts, CashFacts):
+        return kept
+    out = CashFacts(kept)
+    out.fx_below, out.captions = facts.fx_below, facts.captions
+    out.face_fx = {
+        key: {v: cite for v, cite in found.items() if not balance(v, (key[1],))}
+        for key, found in facts.face_fx.items()
+    }
+    return out
+
+
+class _Part(NamedTuple):
+    """A column whose own flows add exactly to the change in its own cash balances."""
+
+    filed: tuple
+    element: str
+    value: Decimal
+    opening: Decimal
+    closing: Decimal
+    filing: int
+    restricted: bool  # the filing states restricted cash beside it at either end
+
+
+_TOTAL = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+_PLAIN = "CashAndCashEquivalentsAtCarryingValue"
+
+
+def _total_name(element: str) -> str:
+    """One name for the elements that state the same total."""
+    if element.startswith(_TOTAL):
+        return _TOTAL
+    return _PLAIN if element.startswith(_PLAIN) else element
+
+
+def _same_total(a: _Part, b: _Part) -> bool:
+    """Both parts measure one total of cash: the same element or a second name of it, or the restricted-cash total
+    against plain cash where the plain-cash filing states no restricted cash."""
+    x, y = _total_name(a.element), _total_name(b.element)
+    if x == y:
+        return True
+    return {x, y} == {_TOTAL, _PLAIN} and not (a if x == _PLAIN else b).restricted
+
+
+class _Cash:
+    """What the facts state about cash and the flows, for the X274 test of a served figure."""
+
+    def __init__(self, facts: list[tuple]) -> None:
+        self.filed: dict[int, tuple] = {r[4]: (r[8], r[4]) for r in facts}
+        self.balances: dict[tuple[int, date], dict[str, tuple[Decimal, bool]]] = {}
+        self.on_day: dict[tuple[str, date], set[Decimal]] = {}
+        self.columns: dict[tuple[date, date], dict[int, dict[str, set[Decimal]]]] = {}
+        for tag, s, e, v, f, _, face, *_ in facts:
+            if v is None:
+                continue
+            if tag in BALANCE_TAGS:
+                self.balances.setdefault((f, e), {})[tag] = (v, face is not False)
+                if face is not False:
+                    self.on_day.setdefault((tag, e), set()).add(v)
+            elif face is not False:
+                column = self.columns.setdefault((s, e), {}).setdefault(f, {})
+                column.setdefault(tag, set()).add(v)
+
+    def _days(self, s: date) -> list[date]:
+        return [s - timedelta(days=b) for b in (1, 0, 2, 3)]
+
+    def _sides(self, s: date, e: date, f: int) -> tuple[dict, dict]:
+        opening: dict[str, tuple[Decimal, bool]] = {}
+        for day in self._days(s):
+            for tag, v in self.balances.get((f, day), {}).items():
+                opening.setdefault(tag, v)
+        return self.balances.get((f, e), {}), opening
+
+    def _flows(self, column: dict[str, set[Decimal]]) -> set[Decimal]:
+        """Every figure the column's flows state for its change in cash: a line, or the sections (with the discontinued
+        figure), each with or without an FX figure."""
+        first: Column = {t: (next(iter(v)), True, True) for t, v in column.items()}
+        fx = [v for t, vs in column.items() if t.startswith(FX_PREFIX) for v in vs if v]
+        adds = {Decimal(0), *fx, sum(fx, Decimal(0))}
+        bases = {
+            v
+            for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS + CONTINUING_CHANGE_TAGS
+            for v in column.get(t, ())
+        }
+        total = _section_sum(first)
+        if total is not None:
+            disc = _discontinued(first)
+            bases |= {total} | ({total + disc[0]} if disc else set())
+        return {b + a for b in bases for a in adds}
+
+    def parts(self, s: date, e: date) -> list[_Part]:
+        found = []
+        for f, column in self.columns.get((s, e), {}).items():
+            closing, opening = self._sides(s, e, f)
+            flows = self._flows(column)
+            restricted = any(
+                side.get(t, (0, False))[0]
+                for side in (closing, opening)
+                for names in RESTRICTED_PARTS
+                for t in names
+            )
+            for t in CASH_BALANCE_TAGS:
+                if t in closing and t in opening:
+                    value = closing[t][0] - opening[t][0]
+                    if value in flows:
+                        found.append(
+                            _Part(
+                                self.filed[f],
+                                t,
+                                value,
+                                opening[t][0],
+                                closing[t][0],
+                                f,
+                                restricted,
+                            )
+                        )
+        return sorted(found, key=lambda p: (p.filed, p.element))
+
+    def stated_alone(self, start: date, end: date) -> bool:
+        """A filing states flows for exactly this period."""
+        read = (
+            INCLUDING_FX_TAGS
+            + EXCLUDING_FX_TAGS
+            + tuple(t for names in cell_rules.SECTION_TOTALS.values() for t in names)
+        )
+        return any(
+            t in c for c in self.columns.get((start, end), {}).values() for t in read
+        )
+
+    def own_line(self, start: date, end: date) -> Decimal | None:
+        """The latest column's net-change line, where it is exactly the change in that filing's own cash (TKLS Q2
+        2024: the line ties alone, the FX fact beside it is the change under the wrong element)."""
+        columns = self.columns.get((start, end), {})
+        if not columns:
+            return None
+        f = max(columns, key=self.filed.__getitem__)
+        lines = {
+            v
+            for t in INCLUDING_FX_TAGS + EXCLUDING_FX_TAGS
+            for v in columns[f].get(t, ())
+        }
+        fx = [
+            v
+            for t, vs in columns[f].items()
+            if t.startswith(FX_PREFIX)
+            for v in vs
+            if v
+        ]
+        for v in sorted(lines):
+            if self._printed_exactly(v, start, end, f):
+                return v
+        for p in self.parts(start, end):
+            if p.filing != f or p.value not in lines or self._contradicted(p, end):
+                continue
+            figures = [v for vs in columns[f].values() for v in vs]
+            if any(_within_a_unit(p.value + a, p.value, figures) for a in fx):
+                continue  # a line a unit from the line plus FX: which is the total is not shown
+            return p.value
+        return None
+
+    def one_vintage(self, start: date, end: date) -> tuple[Decimal, str | None] | None:
+        """A quarter as one year-to-date column less the shorter one on the same basis: both add exactly to their own
+        balances under one element and open on the same cash. The earliest such pair (the founder's original_basis
+        rule)."""
+        for s, e in sorted(self.columns):
+            prior = (s, start - timedelta(days=1))
+            if e != end or s >= start or prior not in self.columns:
+                continue
+            year, nine = self.parts(s, end), self.parts(*prior)
+            for y in year:
+                for n in nine:
+                    if y.opening != n.opening or not _same_total(y, n):
+                        continue
+                    badge = None
+                    if (
+                        len({p.value for p in year}) > 1
+                        or len({p.value for p in nine}) > 1
+                    ):
+                        days = (end - s).days
+                        kind = (
+                            "fy-9m"
+                            if days >= 350
+                            else "9m-6m"
+                            if days >= 260
+                            else "6m-q1"
+                        )
+                        badge = f"derived:{kind}:original_basis"
+                    return y.closing - n.closing, badge
+        return None
+
+    def _restricted_on(self, day: date) -> bool:
+        return any(
+            v
+            for names in RESTRICTED_PARTS
+            for t in names
+            for v in self.on_day.get((t, day), ())
+        )
+
+    def _exact(self, value: Decimal, start: date, end: date) -> bool:
+        """Ending less beginning cash of one total (an element or its second name), in any filings."""
+        for t in CASH_BALANCE_TAGS:
+            for u in CASH_BALANCE_TAGS:
+                for c in self.on_day.get((t, end), ()):
+                    for d in self._days(start):
+                        if c - value not in self.on_day.get((u, d), ()):
+                            continue
+                        x, y = _total_name(t), _total_name(u)
+                        if x == y or (
+                            {x, y} == {_TOTAL, _PLAIN}
+                            and not self._restricted_on(end if x == _PLAIN else d)
+                        ):
+                            return True
+        return False
+
+    def _printed_exactly(self, value: Decimal, start: date, end: date, f: int) -> bool:
+        """Filing f prints value as its total and it is exactly the change between two cash balances the same
+        statement presents, whatever their elements (LKQ Q1 2020 opens on cash including discontinued)."""
+        column = self.columns.get((start, end), {}).get(f, {})
+        if not any(value in column.get(t, ()) for t in INCLUDING_FX_TAGS):
+            return False
+        closing, opening = self._sides(start, end, f)
+        return any(
+            closing[t][0] - opening[u][0] == value and closing[t][1] and opening[u][1]
+            for t in CASH_BALANCE_TAGS
+            if t in closing
+            for u in CASH_BALANCE_TAGS
+            if u in opening
+        )
+
+    def ties(self, value: Decimal, start: date, end: date, badge: str | None) -> bool:
+        """value is the change in cash the filings state: exactly, or, for a total a filer printed, within one unit of
+        its own column's balances."""
+        if badge and badge.startswith(
+            BRIDGE_BADGE
+        ):  # taken exactly through the printed line
+            return True
+        if self._exact(value, start, end):
+            return True
+        cited = bool(badge) and str(badge).startswith(CITED_BADGE)
+        columns = self.columns.get((start, end), {})
+        for f in self.filed:
+            closing, opening = self._sides(start, end, f)
+            composite = _composite_rolls(closing, opening)
+            if value in composite:
+                return True
+            column = columns.get(f, {})
+            has_fx = any(t.startswith(FX_PREFIX) and any(v) for t, v in column.items())
+            totals = INCLUDING_FX_TAGS + (() if has_fx else EXCLUDING_FX_TAGS)
+            if not (cited or any(value in column.get(t, ()) for t in totals)):
+                continue
+            rolls = composite + [
+                closing[t][0] - opening[t][0]
+                for t in CASH_BALANCE_TAGS
+                if t in closing and t in opening
+            ]
+            stated = [v for vs in column.values() for v in vs]
+            stated += [v for side in (closing, opening) for v, _ in side.values()]
+            if any(cell_rules.ties(value, r, _scale([*stated, r])) for r in rolls):
+                return True
+        return False
+
+    def earlier_print(self, start: date, end: date) -> Decimal | None:
+        """The total the latest column prints, where an earlier filing's column ties it exactly (CRCW FY2018)."""
+        columns = self.columns.get((start, end), {})
+        if not columns:
+            return None
+        latest = columns[max(columns, key=self.filed.__getitem__)]
+        totals = {v for t in INCLUDING_FX_TAGS for v in latest.get(t, ())}
+        for p in self.parts(start, end):
+            if p.value in totals and not self._contradicted(p, end):
+                return p.value
+        return None
+
+    def _contradicted(self, part: _Part, end: date) -> bool:
+        """The column's ending cash is below the balance-sheet cash its own filing states, or a later filing states more
+        cash for the date (KAYS FY2016). A smaller later figure is balance-sheet cash without the part held for sale."""
+        carrying = self.balances.get((part.filing, end), {}).get(
+            "CashAndCashEquivalentsAtCarryingValue"
+        )
+        if carrying is not None and part.closing < carrying[0]:
+            return True
+        return any(
+            v > part.closing
+            for f, day in self.balances
+            if day == end and self.filed[f] > part.filed
+            for t, (v, _) in self.balances[(f, day)].items()
+            if t in CASH_BALANCE_TAGS
+        )
+
+
+def _x274(
+    facts: list[tuple], start: date, end: date, got: Decimal | None, badge: str | None
+) -> tuple[Decimal | None, str | None]:
+    if got is None and badge not in (UNTIED_CODE, TIE_MISS_CODE, Q4_BASIS_CODE):
+        return got, badge
+    cash = _Cash(facts)
+    if not cash.stated_alone(start, end):  # only a difference can give the quarter
+        pair = cash.one_vintage(start, end)
+        if pair is not None:
+            return (pair[0], badge) if pair[0] == got and pair[1] is None else pair
+    if got is not None and cash.ties(got, start, end, badge):
+        return got, badge
+    printed = cash.earlier_print(start, end)
+    if printed is not None:
+        return printed, EARLIER_BADGE
+    line = cash.own_line(start, end)
+    if line is not None:
+        return line, None
+    pair = cash.one_vintage(start, end)
+    if pair is not None:
+        return pair
+    return None, TIE_MISS_CODE if got is not None else badge
+
+
 def net_change(
+    end: date,
+    start: date,
+    summed: Decimal,
+    source: Source,
+    facts: list[tuple],
+    fiscal_period: str,
+    margins: list[Decimal] | None = None,
+) -> tuple[Decimal | None, str | None]:
+    """(value, badge) of a net_change_in_cash cell, under X274: whatever is served ties the cash the filings state
+    (ties), or is held with its code."""
+    facts = _without_cash_tagged_as_fx(facts)
+    got, badge = _decided(end, start, summed, source, facts, fiscal_period, margins)
+    return _x274(facts, start, end, got, badge)
+
+
+def _decided(
     end: date,
     start: date,
     summed: Decimal,
