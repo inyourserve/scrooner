@@ -1,8 +1,9 @@
 """REPORT ONLY: non-USD monetary facts outside the statement anchors, by company (ruling 2026-12-27, PR 34).
 
-The non-USD hide (common/reporting_currency.py) looks at statement anchors alone. A debt note in EUR or a derivative in JPY
-is ordinary for a USD reporter, so these facts never hide anything; this lists them so they can be looked at. core.fact does
-not record where a filing printed a fact, so "note-level" means: an authoritative fact on a tag that is not an anchor tag.
+The non-USD hide (common/reporting_currency.py) looks at anchor facts presented on a face statement alone. A debt note in
+EUR, or a EUR threshold tagged Revenues, is ordinary for a USD reporter, so these facts never hide anything; this lists them
+so they can be looked at. "Note-level" means: an authoritative fact whose element its filing presents on no face statement
+(reporting_currency.face_line_sql), a filing without FSN structure included.
 
   python pipeline/scripts/note_foreign_facts.py --out note-foreign-facts.csv     # reads the database, writes a local file
 """
@@ -32,29 +33,38 @@ CHUNK = 20
 # Unit ids, not a unit-name join: the (company_id, concept_id, unit_id, ...) index then drops USD facts without
 # reading the table. The join read every fact of each company and did not finish.
 UNITS_SQL = "select id, unit_name from core.unit where upper(split_part(unit_name, '/', 1)) = any(%s)"
-ANCHORS_SQL = "select id from core.concept where tag = any(%s)"
-FACTS_SQL = """
-select company_id, unit_id, count(*)
-from core.fact
-where company_id = any(%s) and unit_id = any(%s) and concept_id <> all(%s) and is_authoritative
+FACTS_SQL = f"""
+select f.company_id, f.unit_id, count(*)
+from core.fact f
+join core.concept c on c.id = f.concept_id
+join core.filing fl on fl.id = f.filing_id
+where f.company_id = any(%(ids)s) and f.unit_id = any(%(units)s) and f.is_authoritative
+  and not exists (
+      select 1 from fsn.filing x
+      join fsn.line l on l.filing_id = x.id and {rcur.face_line_sql("l")}
+      join fsn.tag t on t.id = l.tag_id and t.tag = c.tag
+      where x.accession = fl.accession_number)
 group by 1, 2
 """
 
 
-def _facts(
-    conn: Any, ids: list[int], units: list[int], anchors: list[int], unread: list[int]
-) -> list:
+def _facts(conn: Any, ids: list[int], units: list[int], unread: list[int]) -> list:
     """One batch; a batch past the statement cap is halved, and a company that still is goes to `unread`."""
     try:
         with conn.transaction():
-            return conn.execute(FACTS_SQL, (ids, units, anchors)).fetchall()
+            params = {
+                "ids": ids,
+                "units": units,
+                "statements": list(rcur.FACE_STATEMENTS),
+            }
+            return conn.execute(FACTS_SQL, params).fetchall()
     except psycopg.errors.QueryCanceled:
         if len(ids) == 1:
             unread.append(ids[0])
             return []
         half = len(ids) // 2
-        return _facts(conn, ids[:half], units, anchors, unread) + _facts(
-            conn, ids[half:], units, anchors, unread
+        return _facts(conn, ids[:half], units, unread) + _facts(
+            conn, ids[half:], units, unread
         )
 
 
@@ -70,11 +80,9 @@ def report(
     counts: dict[tuple[int, str], int] = {}
     names = dict(conn.execute(UNITS_SQL, (sorted(CURRENCIES),)).fetchall())
     units = sorted(names)
-    tags = list(usd_guard.CORE_ANCHOR_TAGS)
-    anchors = [r[0] for r in conn.execute(ANCHORS_SQL, (tags,)).fetchall()]
     for i in range(0, len(ids), chunk):
         batch = ids[i : i + chunk]
-        for cid, unit_id, n in _facts(conn, batch, units, anchors, unread):
+        for cid, unit_id, n in _facts(conn, batch, units, unread):
             unit = names[unit_id]
             key = (cid, rcur.currency_of_uom(unit.split("/")[0]) or unit)
             counts[key] = counts.get(key, 0) + n

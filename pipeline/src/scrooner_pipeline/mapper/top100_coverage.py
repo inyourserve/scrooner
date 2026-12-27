@@ -1649,11 +1649,7 @@ def build_rows(
     attach_only_combined(rows, load_only_combined(tickers=tickers))
     attach_absent_in_own(rows, load_absent_in_own(tickers=tickers))
     companies_of_rows = {r["company_id"] for r in rows}
-    attach_non_usd(
-        rows,
-        rcur.reporting_currencies(conn, companies_of_rows),
-        rcur.reporting_currencies(conn, companies_of_rows, convertible_only=True),
-    )
+    attach_reporting_currencies(conn, rows, companies_of_rows)
     steps = load_resolver_steps(tickers=tickers)
     attach_redeemable_common(
         rows, rcom.load_signals(conn, {r["company_id"] for r in rows}), steps
@@ -3296,19 +3292,44 @@ def collapse_to_hidden_row(cells: list[dict[str, Any]]) -> None:
         c["hide_class"] = whole_row_hide_class(c.get("hide_class") or "")
 
 
+def non_usd_hide_reason(r: Mapping[str, Any], currency: str) -> tuple[str, str]:
+    """(reason_code, reason) of a cell held by the non-USD hide; the hide class is HC_NON_USD either way."""
+    if r.get("_usd_mixed"):
+        return rcur.UNVERIFIED_REASON, rcur.UNVERIFIED_LABEL
+    return rcur.NON_USD_REASON, f"{rcur.NON_USD_LABEL}: {currency}"
+
+
+def attach_reporting_currencies(
+    conn: Any, rows: list[dict[str, Any]], company_ids: Collection[int]
+) -> None:
+    """attach_non_usd with what the database says of these companies."""
+    currencies = rcur.reporting_currencies(conn, company_ids)
+    reasons = rcur.hold_reasons(conn, currencies)
+    attach_non_usd(
+        rows,
+        currencies,
+        rcur.reporting_currencies(conn, company_ids, convertible_only=True),
+        {c for c, why in reasons.items() if why == rcur.UNVERIFIED_REASON},
+    )
+
+
 def attach_non_usd(
     rows: list[dict[str, Any]],
     currencies: Mapping[int, str],
     convertible: Collection[int] | None = None,
+    unverified: Collection[int] = (),
 ) -> None:
     """Set `_non_usd` (the ISO currency) on every row of a company that reports in a non-USD currency, and `_native_currency` on
     every row (the filing's own currency, USD for a reporter not in `currencies`; carried to cell_display_state.reporting_currency,
     migration 0150). `convertible` (None: all of them): the companies of `currencies` whose values may be converted; the others
-    get `_usd_unproven` and stay hidden even once the USD layer serves. Pure, in place."""
+    get `_usd_unproven` and stay hidden even once the USD layer serves. `unverified`: the companies whose anchors carry USD
+    beside another currency; they get `_usd_mixed`, and their hide states that reason. Pure, in place."""
     for r in rows:
         cur = currencies.get(r["company_id"])
         if cur and convertible is not None and r["company_id"] not in convertible:
             r["_usd_unproven"] = True
+        if cur and r["company_id"] in unverified:
+            r["_usd_mixed"] = True
         r["_native_currency"] = cur or "USD"
         if cur:
             r["_non_usd"] = cur
@@ -3509,8 +3530,7 @@ def apply_display(rows: list[dict[str, Any]]) -> None:
             # until the USD layer serves (rcur.USD_LAYER_SERVES), a monetary cell of a non-USD reporter is never shown, even
             # when a value exists
             r["display"], hc = HIDDEN_ROW, HC_NON_USD
-            r["reason_code"] = rcur.NON_USD_REASON
-            r["reason"] = f"{rcur.NON_USD_LABEL}: {r['_non_usd']}"
+            r["reason_code"], r["reason"] = non_usd_hide_reason(r, r["_non_usd"])
         elif r["class"] in ("PROVEN", "DERIVED") or (
             r.get("_stated_zero") and r["class"] != "DISAGREE"
         ):
@@ -4327,6 +4347,7 @@ def apply_quarter_display(
     # take the same hide, so no grain serves a monetary cell of such a company
     non_usd = {f["company_id"]: f["_non_usd"] for f in fy_rows if f.get("_non_usd")}
     unproven = {f["company_id"] for f in fy_rows if f.get("_usd_unproven")}
+    mixed = {f["company_id"] for f in fy_rows if f.get("_usd_mixed")}
     for r in rows:
         r["_badge"], r["badge"], r["hide_class"] = None, "", ""
         r.setdefault("parts", "")
@@ -4343,8 +4364,9 @@ def apply_quarter_display(
         ):
             r["_non_usd"] = cur
             r["display"], r["hide_class"] = HIDDEN_ROW, HC_NON_USD
-            r["reason_code"] = rcur.NON_USD_REASON
-            r["reason"] = f"{rcur.NON_USD_LABEL}: {cur}"
+            r["reason_code"], r["reason"] = non_usd_hide_reason(
+                {"_usd_mixed": r["company_id"] in mixed}, cur
+            )
             continue
         hold_redeemable_common(r)
         hold_x243(r)
@@ -4791,7 +4813,8 @@ def select_companies(
     missing = sorted(wanted - known)
     if missing:
         raise SystemExit(
-            f"company ids not in {scope} ({len(companies)} companies): {missing}"
+            f"company ids not in {scope} ({len(companies)} companies): {missing}. Nothing was exported. A certified "
+            "company that left the rank source: restore its row, or withdraw its certificate before it leaves."
         )
     return [c for c in companies if c.company_id in wanted]
 

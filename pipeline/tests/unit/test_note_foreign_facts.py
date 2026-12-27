@@ -43,7 +43,7 @@ def _seed(conn) -> int:
         ("DebtInstrumentFaceAmount", "eur", True),  # counted
         ("DebtInstrumentFaceAmount", "eur/shares", True),  # counted
         ("OilReserves", "bbl", True),  # not a currency
-        ("Revenues", "eur", True),  # an anchor tag: the hide's business, not this report's
+        ("OperatingLeaseLiability", "eur", True),  # on a face statement: the hide's business, not this report's
         ("LineOfCredit", "gbp", False),  # not authoritative
     ):  # fmt: skip
         concept = one(
@@ -61,10 +61,24 @@ def _seed(conn) -> int:
             " raw_object_id) values (%s, %s, %s, %s, %s, 1, %s, %s)",
             (cid, concept, unit_id, period, filing, current, raw),
         )
+    fsn_filing = one(
+        "insert into fsn.filing (company_id, accession, cik, form, period, filed, fsn_set)"
+        " values (%s, 'a', '0990200001', '10-K', '2025-12-31', '2026-02-01', '2026q1') returning id",
+        cid,
+    )
+    for n, tag in enumerate(("OperatingLeaseLiability", "Assets")):
+        tag_id = one(
+            "insert into fsn.tag (tag, version) values (%s, 'us-gaap/2025') returning id",
+            tag,
+        )
+        conn.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, inpth, tag_id) values (%s, 2, %s, 'BS', false, %s)",
+            (fsn_filing, n, tag_id),
+        )
     return cid
 
 
-def test_counts_non_anchor_foreign_money_and_hides_nothing(isolated_database_url):
+def test_counts_foreign_money_off_the_face_and_hides_nothing(isolated_database_url):
     with psycopg.connect(isolated_database_url) as conn:
         cid = _seed(conn)
         rows = script.report(conn, [cid])
@@ -83,11 +97,11 @@ def test_a_batch_past_the_cap_is_split_and_the_unreadable_company_is_named():
             return contextlib.nullcontext()
 
         def execute(self, sql, params):
-            ids = params[0]
+            ids = params["ids"]
             if 2 in ids:
                 raise psycopg.errors.QueryCanceled()
             return SimpleNamespace(fetchall=lambda: [(i, 7, 1) for i in ids])
 
     unread: list[int] = []
-    got = script._facts(Conn(), [1, 2, 3, 4], [], [], unread)
+    got = script._facts(Conn(), [1, 2, 3, 4], [], unread)
     assert ([r[0] for r in got], unread) == ([1, 3, 4], [2])

@@ -8,7 +8,8 @@ mapper/top100_coverage.py, consumed by apply_display). No FX conversion and no o
 monetary and follow the normal rules.
 
 Detection is the filing's own unit, never a hand list: in the company's latest annual report (10-K, 10-KT, 20-F, 40-F, not an
-amendment) the unit of the undimensioned anchor facts (Assets, LiabilitiesAndStockholdersEquity, Revenues and the like). The
+amendment) the unit of the undimensioned anchor facts PRESENTED ON ITS FACE STATEMENTS (Assets, LiabilitiesAndStockholdersEquity,
+Revenues and the like; face_line_sql). The
 company is a non-USD reporter when those anchors carry ANY ISO-4217 currency other than USD, a USD anchor beside it or not
 (fail closed, 2026-12-27: a convenience translation is not the reporting currency). One exception: an annual report with no
 USD anchor at all whose latest periodic filing (10-Q included) is in USD only is an XBRL unit error, not a change of reporting
@@ -23,12 +24,20 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from scrooner_pipeline.proof.fsn import STATEMENTS as FACE_STATEMENTS
+
 # THE one switch (reporting-currency decision 2026-12-25): while False the monetary cells of a non-USD reporter are hidden with
 # `non_usd_reporting`; flipping it to True (after 0149/0150 are applied, rates are loaded and the USD layer serves) shows them in
 # the native currency with the derived USD layer. Founder-approved flip only.
 USD_LAYER_SERVES = False
 NON_USD_REASON = "non_usd_reporting"
 NON_USD_LABEL = "Reported in a non-USD currency (V1 serves USD only)"
+# the same hide, another true reason: the anchors carry USD beside another currency and nothing proves which one the
+# statements are in (a US 10-K with one stray EUR fact is not "reported in a non-USD currency"). Hide class unchanged.
+UNVERIFIED_REASON = "reporting_currency_unverified"
+UNVERIFIED_LABEL = (
+    "Reporting currency not yet verified: a non-USD fact sits beside USD figures"
+)
 ANCHOR_TAGS = (
     "Assets",
     "LiabilitiesAndStockholdersEquity",
@@ -76,6 +85,36 @@ def convertible_currency(uoms: Iterable[str | None]) -> str | None:
     fact, CECO 0001193125-26-085815, would otherwise be converted from euros)."""
     found = {c for c in (currency_of_uom(u) for u in uoms) if c}
     return reporting_currency(found) if len(found) == 1 else None
+
+
+def hold_reason(uoms: Iterable[str | None]) -> str:
+    """Which reason a company the hide holds carries, from its anchor units."""
+    return (
+        UNVERIFIED_REASON
+        if _USD & {currency_of_uom(u) for u in uoms}
+        else NON_USD_REASON
+    )
+
+
+def hold_reasons(conn: Any, company_ids: Iterable[int]) -> dict[int, str]:
+    """company_id -> hold reason, for companies the caller already holds as non-USD. FSN anchor units; for a company with
+    no FSN annual report the core units usd_guard fell back on. Read-only."""
+    from scrooner_pipeline.common import usd_guard
+
+    ids = sorted(set(company_ids))
+    if not ids:
+        return {}
+    units = dict(reporting_currencies(conn, ids, with_units=True))
+    missing = [c for c in ids if c not in units]
+    if missing:
+        with conn.cursor() as cur:
+            cur.execute(
+                usd_guard.CORE_UNITS_SQL,
+                {"ids": missing, "tags": list(usd_guard.CORE_ANCHOR_TAGS)},
+            )
+            for cid, unit in cur.fetchall():
+                units.setdefault(cid, set()).add(unit)
+    return {c: hold_reason(units.get(c, ())) for c in ids}
 
 
 def printed_usd_proven(conn: Any, company_ids: Iterable[int]) -> frozenset[int]:
@@ -126,7 +165,19 @@ def is_monetary(unit_class: str) -> bool:
 
 
 LATEST_PERIODIC_FORMS = ("10-K", "10-KT", "10-Q", "20-F", "40-F")
-LATEST_ANNUAL_ANCHOR_UOMS_SQL = """
+
+
+def face_line_sql(alias: str = "l") -> str:
+    """THE definition of "presented on a face statement": an fsn.line of a primary statement (bind `%(statements)s` to
+    proof.fsn.STATEMENTS), parentheticals excluded. A fact is on a face when its filing presents its element on such a
+    line. The one predicate for every currency test; do not write the condition again."""
+    return f"{alias}.stmt = any(%(statements)s) and not {alias}.inpth"
+
+
+# A fact counts by WHERE the filing presents it, never by its element alone: CECO's note on the OECD Pillar Two threshold is
+# tagged us-gaap:Revenues EUR 750,000,000 (10-K 0001193125-26-085815), PTN's a contract amount (10-K 0001493152-26-044572);
+# both print their statements in USD. A filing with no face structure at all counts every anchor fact (fail closed).
+LATEST_ANNUAL_ANCHOR_UOMS_SQL = f"""
 select c.cid, v.uom
 from unnest(%(ids)s::bigint[]) as c(cid)
 cross join lateral (
@@ -138,6 +189,8 @@ cross join lateral (
 ) l
 join fsn.value v on v.filing_id = l.id and v.dim_id = 0 and v.value is not null
 join fsn.tag t on t.id = v.tag_id and t.tag = any(%(tags)s)
+where exists (select 1 from fsn.line n where n.filing_id = l.id and n.tag_id = v.tag_id and {face_line_sql("n")})
+   or not exists (select 1 from fsn.line a where a.filing_id = l.id and {face_line_sql("a")})
 group by c.cid, v.uom
 """
 
@@ -164,6 +217,7 @@ def reporting_currencies(
                     "ids": ids[i : i + chunk],
                     "forms": list(ANNUAL_FORMS),
                     "tags": list(ANCHOR_TAGS),
+                    "statements": list(FACE_STATEMENTS),
                 },
             )
             for cid, uom in cur.fetchall():
@@ -179,6 +233,7 @@ def reporting_currencies(
                         "ids": flagged,
                         "forms": list(LATEST_PERIODIC_FORMS),
                         "tags": list(ANCHOR_TAGS),
+                        "statements": list(FACE_STATEMENTS),
                     },
                 )
                 for cid, uom in cur.fetchall():
