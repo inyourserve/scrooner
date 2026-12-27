@@ -56,6 +56,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pipeline/uv.lock
+      - name: Locked pipeline environment for every step below (the tools import scrooner_pipeline, run 52040866378)
+        run: |
+          uv sync --project pipeline --locked --dev
+          echo "$GITHUB_WORKSPACE/pipeline/.venv/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: standard-extract-${{ env.EXTRACT_RUN }}
@@ -91,6 +95,9 @@ jobs:
           python3 data-team/tags/library/pattern_detectors.py > out/pattern-summary.txt
           cat out/pattern-summary.txt
       - name: Rebuild the library
+        env:  # read only: the previous library.csv lives in Storage; without it the changelog lists every element as new
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python3 data-team/tags/library/build_library.py > out/library-summary.json
           cat out/library-summary.json
@@ -110,6 +117,7 @@ jobs:
           name: tag-library-${{ github.run_id }}
           path: |
             data-team/tags/library/
+            data-team/tags/cards/
             data-team/tags/line_map/resolver/
           retention-days: 30
           if-no-files-found: error

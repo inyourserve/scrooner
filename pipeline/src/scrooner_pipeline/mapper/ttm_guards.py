@@ -15,6 +15,12 @@ one year, each starting the day after the previous one ends. Fiscal labels are
 not used (W5 repairs them), so the same function is right for 12/12/12/16
 retail calendars and 52/53-week years.
 
+THE rule for every TTM metric (doc 02, 2026-12-27): with the rule on, each TTM
+input goes through `contiguous_ttm_window`, whichever module sums it
+(`expanded_metrics`, `price_metrics`, `ttm`). The window must also END at the
+current quarter (`current_end`): when the newest quarter is held or missing, the
+four quarters before it are not the trailing twelve months, so the TTM holds.
+
 W2 (RF-02 v2, `ttm.age_guard@2`). Buyback and dividend TTM sums are anchored
 on the concept's OWN latest quarter, so a company that stopped reporting the
 line keeps a years-old TTM that looks current (AAL buybacks from FY2021; APD
@@ -49,7 +55,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Protocol
 
+from scrooner_pipeline.common import rule_flags
 from scrooner_pipeline.mapper import shown_source
+
+RULE_CONSECUTIVE_WINDOW = "ttm.consecutive_window@1"
 
 QUARTER_MIN_DAYS, QUARTER_MAX_DAYS = 61, 121
 ADJACENT_SLACK_DAYS = 7
@@ -69,6 +78,7 @@ WINDOW_OVERLAP = "overlapping_quarters"
 WINDOW_DURATION = "quarter_duration_out_of_range"
 WINDOW_SPAN = "window_span_out_of_range"
 WINDOW_DUPLICATE = "conflicting_duplicate_period"
+WINDOW_NEWEST_HELD = "newest_quarter_held_or_missing"
 
 
 @dataclass(frozen=True)
@@ -77,6 +87,7 @@ class QuarterRow:
     start: date
     end: date
     label: str = ""
+    fact_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,21 +107,61 @@ def legacy_total(rows: list[QuarterRow]) -> Decimal | None:
     return sum((r.value for r in ordered), Decimal(0))
 
 
-def contiguous_ttm_window(rows: list[QuarterRow]) -> WindowDecision:
+def window_rule_on() -> bool:
+    return rule_flags.rule_mode(RULE_CONSECUTIVE_WINDOW) == rule_flags.ON
+
+
+def window_hold_reason(*data_points: str) -> str:
+    """The stated reason of a TTM this rule holds."""
+    return f"guard:{NON_CONTIGUOUS}:{','.join(data_points)}"
+
+
+def newest_quarter_end(rows: list[QuarterRow], today: date) -> date | None:
+    """Newest end of a quarter-long row, ignoring future-dated periods (filer typos)."""
+    return max(
+        (
+            r.end
+            for r in rows
+            if r.end <= today
+            and QUARTER_MIN_DAYS <= (r.end - r.start).days + 1 <= QUARTER_MAX_DAYS
+        ),
+        default=None,
+    )
+
+
+def contiguous_ttm_window(
+    rows: list[QuarterRow], current_end: date | None = None
+) -> WindowDecision:
     """Four date-contiguous quarters ending at the most recent row, or why not.
+    With `current_end`, the most recent row must end at that quarter.
 
     Walks backwards from the newest row. A row with the same period as one
-    already taken is a duplicate: equal values are collapsed, different values
-    make the window ambiguous (never pick one).
+    already taken (dates within the slack: a 52/53-week filer's quarter is often
+    stored once from Sep 28 and once from Oct 1) is a duplicate: equal values are
+    collapsed, different values make the window ambiguous (never pick one).
     """
     ordered = sorted(rows, key=lambda r: (r.end, r.start), reverse=True)
     if not ordered:
         return WindowDecision(False, None, (), WINDOW_TOO_FEW, "no quarterly rows")
+    if (
+        current_end is not None
+        and (current_end - ordered[0].end).days > ADJACENT_SLACK_DAYS
+    ):
+        return WindowDecision(
+            False,
+            None,
+            (),
+            WINDOW_NEWEST_HELD,
+            f"no value for the quarter ending {current_end}; newest is {ordered[0].end}",
+        )
     window: list[QuarterRow] = []
     for row in ordered:
         if window:
             prev = window[-1]
-            if row.start == prev.start and row.end == prev.end:
+            if (
+                abs((row.start - prev.start).days) <= ADJACENT_SLACK_DAYS
+                and abs((row.end - prev.end).days) <= ADJACENT_SLACK_DAYS
+            ):
                 if row.value != prev.value:
                     return WindowDecision(
                         False,
@@ -359,3 +410,13 @@ def load_quarter_bounds(
             if key not in by_key or end > by_key[key][1]:
                 by_key[key] = (start, end)
     return out
+
+
+def current_quarter_end(
+    conn: Any, company_id: int, rows: list[QuarterRow], today: date
+) -> date | None:
+    """The quarter a trailing window must end at: the latest periodic filing's period
+    (`expected_period_end`), or a newer quarter that already has a value. A filed quarter
+    with no value in any input is held or missing, so it still counts here."""
+    ends = (newest_quarter_end(rows, today), expected_period_end(conn, company_id))
+    return max((e for e in ends if e is not None), default=None)
