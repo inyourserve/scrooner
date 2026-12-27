@@ -1884,10 +1884,12 @@ class _Cash:
         return None
 
     def derivation(self, value: Decimal, start: date, end: date) -> str | None:
-        """The citation of a quarter no filing states alone: the two year-to-date filings it is taken from, and whether
-        their figures are the ones first filed. None: a filing states the period, or no two year-to-date figures."""
-        if self.stated_alone(start, end):
-            return None
+        """The citation of a quarter figure no filing states for the period itself: the two year-to-date filings it is
+        taken from, and whether their figures are the ones first filed. None: the period's own column states it, or no two
+        year-to-date figures give it."""
+        own = self.columns.get((start, end), {}).values()
+        if any(value in self._flows(column) for column in own):
+            return None  # the period's own column states the figure
         best: tuple | None = None
         for s, e in sorted(self.columns):
             prior = (s, start - timedelta(days=1))

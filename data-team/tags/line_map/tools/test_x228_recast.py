@@ -1972,3 +1972,12 @@ def test_x274_a_derived_quarter_cites_both_filings_and_the_vintage_it_used(later
     value, short = (D(79563), 4) if later else (D(87050), 1)
     cite = f'derived:fy-9m:{basis} (0000000001-20-000003 less {out.accessions[short]})'
     assert _x274_of(out, start, end, value, 'Q4') == (value, cite)
+
+
+def test_x274_a_quarter_whose_own_column_states_other_flows_is_still_derived_when_served_as_a_difference():
+    """ARES Q2 2016: the quarter's sections sum without the FX line; the figure served is six months less three."""
+    y, mar, apr, jun = date(2016, 1, 1), date(2016, 3, 31), date(2016, 4, 1), date(2016, 6, 30)
+    facts = _col(y, mar, 1, [(_INCL_R, -11549)], 121483, 109934) + _col(y, jun, 2, [(_INCL_R, 143105)], 121483, 264588)
+    facts += [_row(TOT[k], apr, jun, v, 2) for k, v in (('cfo', 94273), ('cash_flow_investing', -2474),
+                                                       ('cash_flow_financing', 68590))]
+    assert _x274_of(facts, apr, jun, 160389, 'Q2') == (D(154654), _cite('6m-q1'))
