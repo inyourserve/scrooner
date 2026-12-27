@@ -84,7 +84,7 @@ the calendar is accepted only with exact dates (the loader creates the period) a
 
 ## 3. Reason codes (start set; declare any new code in the manifest with one line of meaning)
 `line_not_presented_in_filing` · `line_presented_combined_with_others` · `filing_has_no_xbrl` · `value_in_note_not_on_statement_face` ·
-`restated_copies_disagree` · `shown_differs_from_printed_line` · `quarters_do_not_sum_to_ytd` · `mixed_vintage_inputs` · `sign_conflict` ·
+`restated_copies_disagree` · `shown_differs_from_printed_line` · `quarters_do_not_sum_to_ytd` · `mixed_vintage_inputs` · `q4_basis_mismatch` · `sign_conflict` ·
 `no_prior_quarter_end` · `history_before_floor` · `not_in_template` · `derived_value_retired` · `not_filed_separately` · `not_captured` · `held_pending_verifier` · `cash_flow_prints_ytd_only` (only when a Q cannot be derived and no other code fits).
 
 ## 4. Family ownership (data_point_name → one lane)

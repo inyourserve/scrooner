@@ -1492,3 +1492,35 @@ def test_oss_as_core_holds_it_no_authoritative_fx_copy_the_exact_earlier_stateme
     # without the statement's print of that FX figure it is not served
     facts.face_fx = {(2, end): {D(26977): 'R7.htm:30@0000950170-25-041974'}}
     assert ask()[0] is None
+
+
+_NINE, _Q4 = date(2016, 9, 30), date(2016, 10, 1)
+_BASIS = (None, derived_vintage.Q4_BASIS_CODE)
+
+
+def _year_and_nine(year_line, nine_line):
+    """A year and its nine months, each with sections of 50/30 and FX 5/3; only the lines differ (no balances). A line
+    under the including-FX element that equals the sections is a before-FX figure taken as printed."""
+    y, end = date(2016, 1, 1), date(2016, 12, 31)
+    column = lambda e, f, line, total, fx: [
+        _row(_INCL_R, y, e, line, f), _row(_FX_R, y, e, fx, f), _row(TOT['cfo'], y, e, total, f),
+        _row(TOT['cash_flow_investing'], y, e, 0, f), _row(TOT['cash_flow_financing'], y, e, 0, f)]
+    return column(end, 2, year_line, 50000000, 5000000) + column(_NINE, 1, nine_line, 30000000, 3000000)
+
+
+@pytest.mark.parametrize('year_line,nine_line,want', [
+    (55000000, 30000000, _BASIS),            # the year includes FX, the nine months do not
+    (50000000, 33000000, _BASIS),            # the reverse
+    (55000000, 33000000, (D(22000000), None)),
+    (50000000, 30000000, (D(20000000), None)),
+])
+def test_a_q4_never_subtracts_across_fx_bases(year_line, nine_line, want):
+    facts, end = _year_and_nine(year_line, nine_line), date(2016, 12, 31)
+    got = derived_vintage.net_change(end, _Q4, D(20000000), derived_vintage.Source(), facts, 'Q4')
+    assert got[0] == want[0] and (want != _BASIS or got == _BASIS)
+
+
+def test_the_q4_basis_reason_is_registered():
+    from scrooner_pipeline.fsn_store import select
+    assert select.REASONS[derived_vintage.Q4_BASIS_CODE] == ('period', 'period_engineer')
+    assert select.REASON_TEXT[derived_vintage.Q4_BASIS_CODE]

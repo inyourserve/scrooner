@@ -274,6 +274,8 @@ DISCONTINUED_TAGS = (
 UNTIED_CODE = "net_change_does_not_tie_cash_roll"
 # a sum we add up is one unit or less from the cash roll: not a tie (only a total the filer printed may round)
 TIE_MISS_CODE = "cash_roll_tie_miss"
+# a fourth quarter taken as the year less nine months where one figure includes FX and the other excludes it
+Q4_BASIS_CODE = "q4_basis_mismatch"
 # the change before the cash set aside as held for sale, printed under a continuing-operations element (QSR FY2025)
 CONTINUING_CHANGE_TAGS = tuple(
     f"CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecrease{k}ExchangeRateEffect"
@@ -1076,6 +1078,27 @@ def net_change_gated(
             return None  # an FX line is printed and cannot be added, and no line includes it: the badged sum
         return Printed(value, None, chosen.line, chosen.fx)
 
+    def fx_basis(value: Decimal, s: date, e: date) -> str | None:
+        """Whether the figure taken for s..e includes the FX effect: it ties a column's cash roll or is its sections
+        plus its FX figure (includes), or is its sections or its before-FX line beside a nonzero FX figure (excludes).
+        None: no column shows which, or no FX figure separates the two."""
+        excludes = False
+        for f, column in columns.get((s, e), {}).items():
+            fx = [v for t, (v, _, _) in column.items() if t.startswith(FX_PREFIX) and v]
+            if not fx:
+                continue
+            total = _section_sum(column)
+            added = {*fx, sum(fx, Decimal(0))}
+            if value in rolls(s, e, f)[1] or (
+                total is not None and value - total in added
+            ):
+                return "includes"
+            excludes = excludes or value == total
+            excludes = excludes or any(
+                column[t][0] == value for t in EXCLUDING_FX_TAGS if t in column
+            )
+        return "excludes" if excludes else None
+
     gates: set[tuple[date, date]] = set()
     hit = printed(start, end)
     gated = (start, end) in gates
@@ -1093,6 +1116,13 @@ def net_change_gated(
                         year.value - nine.value, year.code or nine.code, None, None
                     )
                 gated = (s, end) in gates and prior in gates
+                if (
+                    hit.value is not None
+                    and (end - s).days >= 350  # the year less nine months: a Q4
+                    and {fx_basis(year.value, s, end), fx_basis(nine.value, *prior)}
+                    == {"includes", "excludes"}
+                ):
+                    hit = Printed(None, Q4_BASIS_CODE, None, None)
                 if gated and hit.value is not None:
                     hit = _difference_on_the_roll(hit, balances, filed, start, end)
                 break
