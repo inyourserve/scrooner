@@ -165,7 +165,9 @@ def capex_type_caption(caption: str | None) -> bool:
     return bool(
         names_capex_asset(text)
         or _PPE_ASSET.search(text)
-        or re.search(r"real estate|\bpp ?& ?e\b", text)
+        or re.search(
+            r"real estate|\bpp ?& ?e\b|\btangible\b|\bfixed (and|&) intangible", text
+        )
     )
 
 

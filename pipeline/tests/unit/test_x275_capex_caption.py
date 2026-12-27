@@ -44,6 +44,8 @@ DEVELOP_CAPTION = "Investment in development projects"
         "Real estate improvements",
         "Construction in progress",
         "PP&E additions",
+        "Payments to acquire fixed and intangible assets",
+        "Purchase of tangible and intangible assets",
         "Cash paid for property and equipment",
         # a net line names a purchase beside the sale: X272 judges it, not X275
         "Net proceeds from sale and purchase of property and equipment",
@@ -62,6 +64,7 @@ def test_capex_type_captions(caption):
         "Other assets",
         "Purchase of other non-current assets",
         "Purchase of intangible assets",
+        "Purchases of fixed maturities",
         "Proceeds from sale of property and equipment",
         "Dispositions of operating lease equipment",
         "Payments on finance lease obligations",
