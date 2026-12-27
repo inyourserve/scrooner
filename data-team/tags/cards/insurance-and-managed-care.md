@@ -52,8 +52,8 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Meaning:** Revenues (us-gaap, duration, credit). Amount of revenue recognized from goods sold, services rendered, insurance premiums, or other activities that constitute an earning process. Includes, but is not limited to, investment and interest income before deduction of interest expens...
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** revenue; gross_profit; other_income_expense_net; operating_expenses; income_before_tax
-- **Rules:** X123
-- **Evidence:** 2394 companies, 18471 served, 12391 proven, 94 certified cells; last verified 2026-11-15
+- **Rules:** X123; X228
+- **Evidence:** 2394 companies, 18477 served, 12391 proven, 94 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 20 open hit(s) at 4 companies, e.g. LH other_income_expense_net 2018-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (20)
 - **Deprecation:** replaces CashFlowHedgeGainLossReclassifiedToRevenueNet@2013; CashFlowHedgeGainReclassifiedToRevenue@2013; CashFlowHedgeLossReclassifiedToRevenue@2013; DevelopmentStageEnterpriseCumulativeRevenue@2012 (+10 more)
@@ -63,7 +63,7 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** gross_profit: Revenue minus cost of revenue for the period. [not applicable: bank,lender,broker_am,insurer,equity_reit,utility,bdc]; income_before_tax: Income from continuing operations before income taxes, as printed (incl. equity-method income where the filer places it above tax). (+4 more)
 - **Data point:** gross_profit; revenue; income_before_tax; operating_expenses; other_income_expense_net
 - **Rules:** none
-- **Evidence:** 2170 companies, 16817 served, 16994 proven, 100 certified cells; last verified 2026-11-15
+- **Evidence:** 2170 companies, 16820 served, 16994 proven, 100 certified cells; last verified 2026-11-15
 - **Known problems:** pattern P07 line_double_count: 4 open hit(s) at 2 companies, e.g. BEAM income_before_tax 2024-12-31 (resolver) (pattern_hits.csv); pattern P08 derived_without_parts: 1 open hit(s) at 1 companies, e.g. TUSK gross_profit 2025-12-31 (resolver) (pattern_hits.csv)
 - **Pattern hits:** P07 (4); P08 (1)
 - **Deprecation:** replaces InitialFranchiseFees@2026; PropertyManagementFeeRevenue@2026; RevenueRecognitionMilestoneMethodRevenueRecognized@2026
@@ -82,7 +82,7 @@ Resolver resolver-all110-.95. 9 elements named in this card have library knowled
 - **Data point definition:** operating_expenses: Operating expenses excluding cost of revenue: SG&A, R&D, D&A and other operating lines between gross profit (or revenue) and operating income.
 - **Data point:** operating_expenses
 - **Rules:** none
-- **Evidence:** 9 companies, 41 served, 0 proven, 0 certified cells; last verified -
+- **Evidence:** 9 companies, 43 served, 0 proven, 0 certified cells; last verified -
 - **Known problems:** none recorded
 - **Pattern hits:** none
 - **Deprecation:** replaces IncurredClaimsFinancialGuaranteeInsuranceContracts@2024; IncurredClaimsPropertyCasualtyAndLiability@2024; PolicyholderBenefitsAndClaimsIncurredHealthCare@2024; PolicyholderBenefitsAndClaimsIncurredLifeAndAnnuity@2024 (+2 more)
