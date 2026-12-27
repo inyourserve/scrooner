@@ -126,6 +126,11 @@ def update_status_cmd(
     ciks: str = typer.Option(
         None, help="Comma-separated CIKs to restrict to (default: golden set)."
     ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print the rows that would be written; write nothing. Still reads Form 15 cover pages from SEC.",
+    ),
 ) -> None:
     """Stage 4a-3: infer core.company.status (active/stale/unknown) from
     core.filing's own filing-recency."""
@@ -133,8 +138,20 @@ def update_status_cmd(
         {c.strip().zfill(10) for c in ciks.split(",")} if ciks else _load_golden_ciks()
     )
     with get_connection() as conn:
-        stats = update_status(conn, target_ciks)
-    typer.echo(f"update-status: {stats}")
+        stats = update_status(conn, target_ciks, dry_run=dry_run)
+    for row in stats.pop("would_write", []):
+        typer.echo(
+            f"would write {row['cik']} company_id={row['company_id']} "
+            f"{row['current_status']} -> {row['status']} ({row['status_reason']})"
+        )
+    if stats["cover_page_unread"]:
+        typer.echo(
+            "WARNING cover_page_unread, status left unchanged: "
+            + ",".join(stats["cover_page_unread"])
+        )
+    typer.echo(
+        f"update-status{' (dry run, nothing written)' if dry_run else ''}: {stats}"
+    )
 
 
 @app.command("update-sector")
