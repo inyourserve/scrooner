@@ -898,10 +898,13 @@ def load_shown(
         # tag) carries fsn.value ids, not core.fact ids: tag, accession and filing date come from fsn
         value_ids = sorted({v for r in rows for v in (r[8] or [])})
         fsn_facts: dict[int, tuple[str, str | None, date | None, bool, Decimal]] = {}
+        under_member: set[int] = (
+            set()
+        )  # cited fsn values filed under a dimension member
         for i in range(0, len(value_ids), 5000):
             cur.execute(
                 """
-                select v.id, t.tag, f.accession, f.filed, v.value
+                select v.id, t.tag, f.accession, f.filed, v.value, v.dim_id
                 from fsn.value v
                 join fsn.tag t on t.id = v.tag_id
                 join fsn.filing f on f.id = v.filing_id
@@ -909,8 +912,10 @@ def load_shown(
                 """,
                 (value_ids[i : i + 5000],),
             )
-            for vid, tag, acc, filed, vval in cur.fetchall():
+            for vid, tag, acc, filed, vval, dim in cur.fetchall():
                 fsn_facts[vid] = (tag, acc, filed, False, Decimal(vval))
+                if dim != 0:
+                    under_member.add(vid)
         for i in range(0, len(fact_ids), 5000):
             cur.execute(
                 """
@@ -1154,6 +1159,9 @@ def load_shown(
                 combined_splits=combined_splits_for(combined_rows, name, end),
                 zero_parts=zero_parts,
                 printed_zero=pz,
+                member_line=_base_name(name) in ("revenue", "revenue_sanity")
+                and (claim is None or claim.kind != "component")
+                and any(v in under_member for v in src_vals or []),
                 stated_zero=sz,
                 stated_zero_evidence=sz_ev,
                 text_stated=ts,

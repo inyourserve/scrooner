@@ -1057,7 +1057,7 @@ def _single_source_parts(
 def _proof_grain(start: date, end: date, ptype: str) -> str:
     return (
         _grain(start, end, ptype) or "TP"
-    )  # a year-to-date column is 'TP' in analytics.cell_proof
+    )  # a year-to-date column is 'TP' in analytics.cell_proof and cell_blank_reason
 
 
 def _proof_guard(
@@ -1103,19 +1103,21 @@ HOLD_OWNERS = {
 }
 
 
-def _held_reasons(stats: dict, concept_info, periods) -> None:
+def _held_reasons(
+    stats: dict,
+    concept_info,
+    periods,
+    valued: set[tuple[int, int]] | frozenset = frozenset(),
+) -> None:
     """Every held cell gets its reason written (defect, guard_hidden), so a held cell is never a blank without
-    one. A cell that already has a reasoned blank keeps it; year-to-date columns (no FY/Q/I grain) are skipped,
-    as for every blank."""
+    one. A cell that already has a reasoned blank keeps it. Year-to-date columns are grain TP."""
     have = {(b["canonical_concept_id"], b["period_id"]) for b in stats["blanks"]}
     for h in stats["held"]:
         key = (h["canonical_concept_id"], h["period_id"])
-        if key in have or h["period_id"] not in periods:
+        if key in have or key in valued or h["period_id"] not in periods:
             continue
         start, end, ptype = periods[h["period_id"]]
-        grain = _grain(start, end, ptype)
-        if grain is None:
-            continue
+        grain = _proof_grain(start, end, ptype)
         have.add(key)
         stats["blanks"].append(
             {
@@ -1868,24 +1870,23 @@ def _scale_sanity(cells: list[dict], concept_info, periods, stats: dict) -> list
         )
         if pid in (periods or {}):
             start, end, ptype = periods[pid]
-            grain = _grain(start, end, ptype)
-            if grain:
-                stats["blanks"].append(
-                    {
-                        "canonical_concept_id": c["canonical_concept_id"],
-                        "concept_name": concept_info[c["canonical_concept_id"]][0],
-                        "period_id": pid,
-                        "state": "defect",
-                        "defect_class": "finding_open",
-                        "owner": "tag_mapper",
-                        "reason_code": "filer_scale_error",
-                        "reason": why,
-                        "rule_id": RULE_ID,
-                        "period_start": start,
-                        "period_end": end,
-                        "grain": grain,
-                    }
-                )
+            grain = _proof_grain(start, end, ptype)
+            stats["blanks"].append(
+                {
+                    "canonical_concept_id": c["canonical_concept_id"],
+                    "concept_name": concept_info[c["canonical_concept_id"]][0],
+                    "period_id": pid,
+                    "state": "defect",
+                    "defect_class": "finding_open",
+                    "owner": "tag_mapper",
+                    "reason_code": "filer_scale_error",
+                    "reason": why,
+                    "rule_id": RULE_ID,
+                    "period_start": start,
+                    "period_end": end,
+                    "grain": grain,
+                }
+            )
     return kept
 
 
@@ -2267,7 +2268,7 @@ def resolve_for_company(
     cell_hold = company_rules.rows("cell.hold").get((crow[0] or "") if crow else "")
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
     apply_print_gates(
-        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+        conn, company_id, cells, stats, periods, concept_info, _proof_grain, RULE_ID
     )
 
     from scrooner_pipeline.mapper.derived_cells import (
@@ -2285,7 +2286,7 @@ def resolve_for_company(
         stats,
         dstats["resolver_values"],
         periods,
-        _grain,
+        _proof_grain,
         RULE_ID,
         filed_by_accession,
     )
@@ -2298,7 +2299,7 @@ def resolve_for_company(
         for i in sorted(_bad):
             c = cells[i]
             pstart, pend, ptype = periods[c["period_id"]]
-            grain = _grain(pstart, pend, ptype)
+            grain = _proof_grain(pstart, pend, ptype)
             stats["held"].append(
                 {
                     "canonical_concept_id": c["canonical_concept_id"],
@@ -2306,24 +2307,23 @@ def resolve_for_company(
                     "reason": "filer_scale_error",
                 }
             )
-            if grain is not None:
-                stats["blanks"].append(
-                    {
-                        "canonical_concept_id": c["canonical_concept_id"],
-                        "concept_name": concept_info[c["canonical_concept_id"]][0],
-                        "period_id": c["period_id"],
-                        "state": "defect",
-                        "defect_class": "guard_hidden",
-                        "owner": "standardization_lead",
-                        "reason_code": "filer_scale_error",
-                        "reason": f"per-share value {c['value']} is 10^3 or 10^6 times the filing's other columns: "
-                        "held until a filer_xbrl_errors correction row covers it",
-                        "rule_id": RULE_ID,
-                        "period_start": pstart,
-                        "period_end": pend,
-                        "grain": grain,
-                    }
-                )
+            stats["blanks"].append(
+                {
+                    "canonical_concept_id": c["canonical_concept_id"],
+                    "concept_name": concept_info[c["canonical_concept_id"]][0],
+                    "period_id": c["period_id"],
+                    "state": "defect",
+                    "defect_class": "guard_hidden",
+                    "owner": "standardization_lead",
+                    "reason_code": "filer_scale_error",
+                    "reason": f"per-share value {c['value']} is 10^3 or 10^6 times the filing's other columns: "
+                    "held until a filer_xbrl_errors correction row covers it",
+                    "rule_id": RULE_ID,
+                    "period_start": pstart,
+                    "period_end": pend,
+                    "grain": grain,
+                }
+            )
         cells = [c for i, c in enumerate(cells) if i not in _bad]
     stats["filer_scale_held"] = len(_bad)
     # the table holds one row per (company, concept, period): every path above can append a copy of a key (tag era,
@@ -2338,7 +2338,7 @@ def resolve_for_company(
     cells = _cr.authority_gate(conn, cells, stats)
     apply_cell_holds(cells, stats, cell_hold, periods, concept_info)
     apply_print_gates(
-        conn, company_id, cells, stats, periods, concept_info, _grain, RULE_ID
+        conn, company_id, cells, stats, periods, concept_info, _proof_grain, RULE_ID
     )
     _blank_keys = {
         (b.get("canonical_concept_id"), b.get("period_id")) for b in stats["blanks"]
@@ -2349,9 +2349,7 @@ def resolve_for_company(
         ] not in periods:
             continue
         pstart, pend, ptype = periods[h["period_id"]]
-        grain = _grain(pstart, pend, ptype)
-        if grain is None:
-            continue
+        grain = _proof_grain(pstart, pend, ptype)
         stats["blanks"].append(
             {
                 "canonical_concept_id": h["canonical_concept_id"],
@@ -2368,6 +2366,13 @@ def resolve_for_company(
                 "grain": grain,
             }
         )
+    # every held key that ends without a value carries its reason, whichever step held it
+    _held_reasons(
+        stats,
+        concept_info,
+        periods,
+        {(c["canonical_concept_id"], c["period_id"]) for c in cells},
+    )
     targets = set(managed_concept_ids)
     for r in rows:
         targets.update(

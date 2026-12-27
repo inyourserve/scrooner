@@ -427,6 +427,9 @@ class Shown:
     # the cell is a printed zero (ruling 2026-11-14): served as 0 with no fact id, from a line the own filing prints with
     # a dash or 0 (canonical_fact family company_tag_map:printed_zero); the claim's evidence accession is `accession`
     printed_zero: bool = False
+    # revenue read from the face line a filer files under a dimension member (X262 face-segment rule): served as derived
+    # with its cited parts, never PROVEN
+    member_line: bool = False
     # the cell is a stated zero (ruling 2026-11-16): served as 0 with no fact id from a zero the filing STATES for the
     # period. Evidence from the resolver row: (quote, locator, accession, quote_period); None = the row is missing or
     # invalid, so the cell is not proven.
@@ -1840,6 +1843,9 @@ def _prove_cell(
             "no company_tag_map claim for this cell and no hand expectation: "
             "nothing to prove it against"
         )
+        return p
+    if shown.member_line:  # verdict stays UNCHECKED
+        p.reason_text = "derived: the revenue line is filed under a dimension member; served with its cited parts, not proven"
         return p
     if shown.data_point_name == "shares_outstanding_resolved":
         cover = sorted(

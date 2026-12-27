@@ -3,9 +3,11 @@ resolver direct claims, derived quarters). A refused cell is not written; its ke
 
 from __future__ import annotations
 
+import csv
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -14,6 +16,7 @@ from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
     NO_REVENUE_LINE,
     NOT_RESOLVED,
+    REVENUE_LINE_UNVALUED,
     TOTAL_FAILS_FOOTING,
     authoritative_print,
     calc_fails,
@@ -36,6 +39,7 @@ TOTAL_TAGS = {
 NO_FACE_HELD = "revenue_face_not_held"
 _HOLD_TEXT = {
     NO_REVENUE_LINE: "no revenue line is printed for this period",
+    REVENUE_LINE_UNVALUED: "the income statement has a revenue line with no value for this period",
     NOT_RESOLVED: "the income statement prints revenue that is not one total line (member columns or several lines)",
     NO_FACE_HELD: "the income statement of the cited filing is not held, so its revenue line is not known",
 }
@@ -118,6 +122,25 @@ def _cited_periods(conn, column: str, ids: list[int]) -> dict[int, tuple]:
     return {r[0]: r[1:] for r in conn.execute(sql, (ids,)).fetchall()}
 
 
+def _printed_dashes() -> list[tuple[str, date, int, str]]:
+    """Revenue lines whose face cell literally prints a dash: (accession, period end, quarters, element). Written by
+    data-team/tags/line_map/tools/face_dash.py from the filing's primary document."""
+    path = Path(__file__).parent.parent / "common" / "revenue_face_dash.csv"
+    with path.open(newline="") as fh:
+        return [
+            (
+                r["accession"],
+                date.fromisoformat(r["period_end"]),
+                int(r["quarters"]),
+                r["tag"],
+            )
+            for r in csv.DictReader(fh)
+        ]
+
+
+PRINTED_DASHES = _printed_dashes()
+
+
 def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
     """printed_revenue of the filing's first income-statement report for one period."""
     rows = conn.execute(
@@ -135,13 +158,22 @@ def _face_revenue(conn, filing_id: int, end: date, quarters: int) -> tuple:
         """,
         (quarters, end, end, filing_id, filing_id),
     ).fetchall()
+    values = [
+        (tag, dim != 0, segments or "", value, vid)
+        for tag, dim, segments, value, vid, ddate, _label in rows
+        if vid and fsn_end_matches(ddate, end)
+    ]
+    accession = conn.execute(
+        "select accession from fsn.filing where id = %s", (filing_id,)
+    ).fetchone()[0]
+    arcs = _arcs(conn, {accession})[accession] if any(v[1] for v in values) else {}
+    dashed = frozenset(
+        tag
+        for acc, recorded, q, tag in PRINTED_DASHES
+        if acc == accession and q == quarters and fsn_end_matches(recorded, end)
+    )
     return printed_revenue(
-        list(dict.fromkeys((r[0], r[6] or "") for r in rows)),
-        [
-            (tag, dim != 0, segments or "", value, vid)
-            for tag, dim, segments, value, vid, ddate, _label in rows
-            if vid and fsn_end_matches(ddate, end)
-        ],
+        list(dict.fromkeys((r[0], r[6] or "") for r in rows)), values, arcs, dashed
     )
 
 
@@ -182,8 +214,17 @@ def _printed_revenues(
             found.append(seen[key])
         reasons = [f[0] for f in found if f[0]]
         signs = period_signs(quarters_of[i], list(periods))
-        if reasons or signs is None or len({f[1] for f in found}) != 1:
-            why = NO_REVENUE_LINE if set(reasons) == {NO_REVENUE_LINE} else NOT_RESOLVED
+        # legs must read the same element(s): the same line may be the whole column in one filing, a member in another
+        basis = {tuple(t for t, _ in f[1]) for f in found}
+        if reasons or signs is None or len(basis) != 1:
+            if REVENUE_LINE_UNVALUED in reasons:
+                why = REVENUE_LINE_UNVALUED
+            else:
+                why = (
+                    NO_REVENUE_LINE
+                    if set(reasons) == {NO_REVENUE_LINE}
+                    else NOT_RESOLVED
+                )
             out[i] = (why, None, [])
             continue
         value = sum((k * f[2] for k, f in zip(signs, found)), Decimal(0))
@@ -370,7 +411,7 @@ def apply_print_gates(
         else:  # the filing prints revenue: serve that line, never the expense
             cells[i].update(
                 value=value,
-                value_source="fsn_xbrl",
+                value_source="fsn_xbrl" if ids else "printed_zero",
                 source_fact_ids=[],
                 source_value_ids=ids,
             )
@@ -389,8 +430,6 @@ def apply_print_gates(
             {"canonical_concept_id": key[0], "period_id": key[1], "reason": reason}
         )
         grain = grain_of(start, end, ptype)
-        if grain is None:
-            continue
         stats["blanks"] = [
             b
             for b in stats["blanks"]

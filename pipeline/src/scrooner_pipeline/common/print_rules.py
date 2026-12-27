@@ -14,6 +14,7 @@ from datetime import date
 from decimal import Decimal
 
 NO_REVENUE_LINE = "no_revenue_line"
+REVENUE_LINE_UNVALUED = "revenue_line_unvalued"
 TOTAL_FAILS_FOOTING = "printed_total_fails_own_footing"
 
 _EXPENSE_ELEMENT = re.compile(
@@ -78,6 +79,10 @@ _NAMED_REVENUE = re.compile(
     r"^(?!CostOf)(?!.*(Cost|Expense|Deferred|Abstract))\w*(Revenue|Sales)"
 )
 NOT_RESOLVED = "revenue_printed_not_resolved"
+_REVENUE_LABEL = re.compile(
+    r"^\s*(total\s+)?(net\s+)?(operating\s+)?(revenues?|sales)\b", re.I
+)
+_NOT_A_REVENUE_LABEL = re.compile(r"cost|expense|marketing|deferred", re.I)
 
 
 # a printed result that a whole-company revenue less a printed expense line must equal
@@ -109,6 +114,49 @@ def _is_statement_total(
     )
 
 
+def _revenue_line(tag: str, label: str) -> bool:
+    """A face line that is a revenue line, by its element or by what it is called (headers are not lines)."""
+    if _HEADER.search(tag) or _EXPENSE_ELEMENT.search(tag):
+        return False
+    return (
+        tag in REVENUE_ELEMENTS
+        or bool(_NAMED_REVENUE.search(tag))
+        or bool(_REVENUE_LABEL.search(label) and not _NOT_A_REVENUE_LABEL.search(label))
+    )
+
+
+# the results a whole statement closes on, for a member line that the filer's calc adds straight into one of them
+_CLOSING = (*_RESULTS, "ProfitLoss", "NetIncomeLoss")
+
+
+def _calc_closes(
+    tag: str,
+    value: Decimal,
+    whole: Mapping[str, tuple[Decimal, int]],
+    arcs: Mapping[tuple[str, str], Decimal],
+) -> bool:
+    """True when the filer's calc adds `tag` into a printed result beside an expense, and the result's printed children,
+    with `value` for `tag`, add to it (AMH FY2021: revenue - total expenses + gains + other = net income). Every child
+    must carry a value: a missing one leaves the statement unclosed."""
+    for parent in _CLOSING:
+        kids = {c: w for (p, c), w in arcs.items() if p == parent}
+        if (
+            kids.get(tag, 0) <= 0
+            or parent not in whole
+            or not all(c == tag or c in whole for c in kids)
+            or not any(
+                w < 0 and (c in _EXPENSE_TOTALS or _EXPENSE_ELEMENT.search(c))
+                for c, w in kids.items()
+            )
+        ):
+            continue
+        parts = [w * (value if c == tag else whole[c][0]) for c, w in kids.items()]
+        total = whole[parent][0]
+        if abs(sum(parts, Decimal(0)) - total) <= _tol([total, *parts]):
+            return True
+    return False
+
+
 def _bank_parts(
     lines: list[tuple[str, str]], whole: Mapping[str, tuple[Decimal, int]]
 ) -> tuple[str, str] | None:
@@ -128,13 +176,17 @@ def _bank_parts(
 def printed_revenue(
     lines: list[tuple[str, str]],
     values: list[tuple[str, bool, str, Decimal, int]],
+    arcs: Mapping[tuple[str, str], Decimal] | None = None,
+    dashed: frozenset[str] = frozenset(),
 ) -> tuple[str, tuple, Decimal | None, list[int]]:
     """The revenue one period of an income statement prints -> (reason or "", basis, value, fsn.value ids).
 
     lines: (element, label) of the statement's lines in order, member headers included. values: (element, dimensioned,
     segments, value, id) of those elements in the period. A 0 counts only as a filed 0 on a face element; a missing
-    value is never one. A value held only under members serves only where the member is the statement's whole-company
-    column AND the statement's arithmetic uses it; face segment lines cannot be told from note splits in the store, so
+    value is never one, except a revenue line whose face cell is recorded as literally printing a dash (`dashed`: those
+    elements) and that holds no value under any member. A value held only under members serves only where it is the
+    statement's: the whole-company column whose arithmetic uses it, or the only revenue line of the face with which the
+    filer's calc (`arcs`) closes a printed result. Face segment lines cannot be told from note splits in the store, so
     they are never summed (tie or hold)."""
     face = [t for t, _ in lines]
     whole = {t: (v, i) for t, dim, _, v, i in values if not dim}
@@ -163,6 +215,20 @@ def printed_revenue(
             ) or members == [member]
             if column and _is_statement_total(v, segments, values):
                 return "", ((tag, segments),), v, [i]
+    revenue_lines = list(
+        dict.fromkeys(t for t, label in lines if _revenue_line(t, label))
+    )
+    valued = {t for t, *_ in values}
+    if len(revenue_lines) == 1 and (tag := revenue_lines[0]) not in whole:
+        under = {
+            (v, segments, i)
+            for t, _, segments, v, i in values
+            if t == tag and segments.count(";") == 1
+        }
+        if len({v for v, _, _ in under}) == 1:
+            v, segments, i = min(under, key=lambda x: x[2])
+            if _calc_closes(tag, v, whole, arcs or {}):
+                return "", ((tag, segments),), v, [i]
     bank = _bank_parts(lines, whole)
     if bank and not any(t in whole for t in named):
         return (
@@ -180,6 +246,12 @@ def printed_revenue(
         )
     ):
         return NOT_RESOLVED, (), None, []
+    if revenue_lines:
+        if set(revenue_lines) & valued:  # a figure under a member: not a blank line
+            return NOT_RESOLVED, (), None, []
+        if set(revenue_lines) <= dashed:
+            return "", ((revenue_lines[0], ""),), Decimal(0), []
+        return REVENUE_LINE_UNVALUED, (), None, []
     return NO_REVENUE_LINE, (), None, []
 
 

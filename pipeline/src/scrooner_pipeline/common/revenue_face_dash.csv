@@ -1,0 +1,4 @@
+accession,cik,period_end,quarters,tag,label,face_row,source
+0001079973-26-001301,0000875729,2026-06-30,4,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue,Revenue | — | —,https://www.sec.gov/Archives/edgar/data/875729/000107997326001301/bion_10k-063026.htm
+0001477932-16-009141,0001512922,2015-03-31,4,Revenues,Revenues,Revenues | - | -,https://www.sec.gov/Archives/edgar/data/1512922/000147793216009141/petv_10k.htm
+0001641172-25-001620,0001599117,2024-12-31,4,Revenues,Total revenue,Total revenue | - | -,https://www.sec.gov/Archives/edgar/data/1599117/000164117225001620/form10-k.htm

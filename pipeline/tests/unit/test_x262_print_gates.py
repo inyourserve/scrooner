@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,7 +26,9 @@ from scrooner_pipeline.common.print_rules import (
     total_fails_footing,
 )
 from scrooner_pipeline.mapper import company_tag_map as ctm
+from scrooner_pipeline.mapper import print_gates
 from scrooner_pipeline.mapper.print_gates import apply_print_gates
+from scrooner_pipeline.proof.prove import Claim, Shown, prove_cell
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/x262"
 sys.path.insert(0, str(Path(__file__).parents[3] / "data-team/tags/line_map/tools"))
@@ -474,7 +476,9 @@ def test_two_figures_of_one_element_in_a_column_are_no_footing_evidence(
     assert not reasons
 
 
-def _year(db, accession, element, expense, face, values=(), total=None):
+def _year(
+    db, accession, element, expense, face, values=(), total=None, end="2020-02-29"
+):
     """One filing's year: `element` states `expense` in core.fact; `face` are the elements of its income statement;
     `values` are the FSN values (tag, segments, value), segments '' for the face column."""
     fid = db.fsn_filing(accession, "10-K", "2020-06-01")
@@ -495,8 +499,8 @@ def _year(db, accession, element, expense, face, values=(), total=None):
             )
         db.conn.execute(
             "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
-            "values (%s,%s,%s,'2020-02-29',4,'USD',%s,%s)",
-            (fid, db.co, db.tag(tag), dim, Decimal(stated)),
+            "values (%s,%s,%s,%s,4,'USD',%s,%s)",
+            (fid, db.co, db.tag(tag), end, dim, Decimal(stated)),
         )
     if total:  # the filer's calc adds the element into this expense total
         db.conn.execute(
@@ -504,9 +508,8 @@ def _year(db, accession, element, expense, face, values=(), total=None):
             "values (%s,1,1,%s,%s,1)",
             (fid, db.tag(total), db.tag(element)),
         )
-    db.fact(
-        element, "2019-03-01", "2020-02-29", expense, accession, "10-K", "2020-06-01"
-    )
+    start = date.fromisoformat(end).replace(day=28) - timedelta(days=364)
+    db.fact(element, str(start), end, expense, accession, "10-K", "2020-06-01")
 
 
 def _serve_from(db, expense):
@@ -596,8 +599,8 @@ _HELD = [
     # VanEck Merk Gold: a grantor trust prints no revenue; NetInvestmentIncome is its net investment LOSS
     ("vaneck", "OperatingExpenses", "572240", ["OperatingExpenses", "NetInvestmentIncome"],
      [("NetInvestmentIncome", "", "572240")], "no_revenue_line"),
-    # CIK 1753391: an empty REVENUE caption is not a printed 0
-    ("empty_caption", "OperatingExpenses", "46053", ["Revenues", "OperatingExpenses"], [], "no_revenue_line"),
+    # CIK 1753391: an empty REVENUE caption is not a printed 0, and it is not "no revenue line" either
+    ("empty_caption", "OperatingExpenses", "46053", ["Revenues", "OperatingExpenses"], [], "revenue_line_unvalued"),
     # Meritage: homebuilding and financial services only under members, no printed total
     ("meritage", "OperatingExpenses", "104665000", ["RealEstateMember", "FinancialServiceMember", _RFCC, "OperatingExpenses"],
      [(_RFCC, "ProductOrService=RealEstate;", "1693738000"),
@@ -882,3 +885,189 @@ def test_a_segment_column_that_adds_up_is_still_not_the_companys_revenue():
     ]
     assert printed_revenue(face, values)[0] == "revenue_printed_not_resolved"
     assert printed_revenue(face[:1] + face[2:], values)[2] == Decimal(900)
+
+
+# X262 follow-up (.runs/2026-12-27-x262-preserve-verify.md): revenue lines filed with no value, each 10-K read
+# 2026-12-27: (name, accession, fiscal year end, revenue element, total operating expenses)
+_DASHED = [
+    ("bnet", "0001079973-26-001301", "2026-06-30",
+     "RevenueFromContractWithCustomerIncludingAssessedTax", "1328382"),
+    ("mntr", "0001641172-25-001620", "2024-12-31", "Revenues", "780212"),
+    ("petv", "0001477932-16-009141", "2015-03-31", "Revenues", "1201857"),
+]  # fmt: skip
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "name,accession,end,element,opex", _DASHED, ids=[c[0] for c in _DASHED]
+)
+@pytest.mark.parametrize("read", ["dash_read", "not_read", "member_value"])
+def test_a_revenue_line_filed_with_no_value_is_0_only_on_a_printed_dash(
+    isolated_database_url, monkeypatch, name, accession, end, element, opex, read
+):
+    if read == "not_read":
+        monkeypatch.setattr(print_gates, "PRINTED_DASHES", [])
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0000000001")
+        under = [(element, "ProductOrService=Service;", "5000")]
+        _year(
+            db, accession, "OperatingExpenses", opex, [element, "OperatingExpenses"],
+            under if read == "member_value" else [], end=end,
+        )  # fmt: skip
+        served, reasons, _ = _serve_from(db, "OperatingExpenses")
+        family = conn.execute(
+            "select family from analytics.canonical_fact where company_id=%s", (db.co,)
+        ).fetchall()
+    day = date.fromisoformat(end)
+    if read == "dash_read":
+        assert served == {day: 0}, reasons
+        assert family == [("company_tag_map:printed_zero",)]
+    elif read == "not_read":
+        assert not served
+        assert reasons[day] == "revenue_line_unvalued"
+    else:  # a figure under a member: the line is not a dash, whatever was recorded
+        assert not served
+        assert reasons[day] == "revenue_printed_not_resolved"
+
+
+_OLLI = "OperatingLeaseLeaseIncome"
+# AMH 10-Q 0001562401-21-000139 R4 and 10-K 0001562401-22-000039 R5 (FILING-CHECKED)
+_AMH = [
+    ("0001562401-21-000139", "10-Q", "2021-11-05", "2021-09-30", 3, "",
+     {_OLLI: "965790000", "OperatingExpenses": "854693000", "GainLossOnSaleOfProperties": "36401000",
+      "OtherOperatingIncomeExpenseNet": "1738000", "ProfitLoss": "149236000"}),
+    ("0001562401-22-000039", "10-K", "2022-02-25", "2021-12-31", 4,
+     "ProductOrService=RentFromSingleFamilyProperties;",
+     {_OLLI: "1303882000", "OperatingExpenses": "1147004000", "GainLossOnSaleOfProperties": "49696000",
+      "OtherOperatingIncomeExpenseNet": "3985000", "ProfitLoss": "210559000"}),
+]  # fmt: skip
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("closes", [True, False], ids=["closes", "does_not_close"])
+def test_amh_q4_is_the_member_filed_total_line_less_nine_months(
+    isolated_database_url, closes
+):
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0001562401")
+        for n, (accession, form, filed, end, qtrs, segments, lines) in enumerate(_AMH):
+            fid = db.fsn_filing(accession, form, filed)
+            for line, (tag, value) in enumerate(lines.items(), 1):
+                db.conn.execute(
+                    "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,%s,'IS',%s)",
+                    (fid, line, db.tag(tag)),
+                )
+                dim = 0
+                if tag == _OLLI and segments:
+                    dim = _one(
+                        conn,
+                        "insert into fsn.dim (dimh, segments) values (%s,%s) returning id",
+                        f"0x{n}{db.co}",
+                        segments,
+                    )
+                if tag == "ProfitLoss" and not closes:
+                    value = "1"
+                db.conn.execute(
+                    "insert into fsn.value (filing_id, company_id, tag_id, ddate, qtrs, uom, dim_id, value) "
+                    "values (%s,%s,%s,%s,%s,'USD',%s,%s)",
+                    (fid, db.co, db.tag(tag), end, qtrs, dim, Decimal(value)),
+                )
+            for arc, (tag, weight) in enumerate(
+                [(_OLLI, 1), ("OperatingExpenses", -1), ("GainLossOnSaleOfProperties", 1),
+                 ("OtherOperatingIncomeExpenseNet", 1)], 1
+            ):  # fmt: skip
+                db.conn.execute(
+                    "insert into fsn.calc_arc (filing_id, grp, arc, parent_tag_id, child_tag_id, weight) "
+                    "values (%s,9,%s,%s,%s,%s)",
+                    (fid, arc, db.tag("ProfitLoss"), db.tag(tag), weight),
+                )
+            db.fact(
+                "OperatingExpenses", "2021-01-01", end, lines["OperatingExpenses"],
+                accession, form, filed,
+            )  # fmt: skip
+        conn.execute(
+            "insert into core.period (company_id, start_date, end_date, period_type) "
+            "values (%s,'2021-10-01','2021-12-31','duration')",
+            (db.co,),
+        )
+        _served, reasons, rev = _serve_from(db, "OperatingExpenses")
+        got = _cited_values(db, rev)
+        # a quarter that cites both expense facts takes the same line from each filing, member or whole column
+        legs = [
+            r[0]
+            for r in conn.execute(
+                "select id from core.fact where company_id=%s order by id", (db.co,)
+            ).fetchall()
+        ]
+        derived = [
+            dict(canonical_concept_id=rev, period_id=0, value=Decimal("292311000"), source_fact_ids=legs)
+        ]  # fmt: skip
+        apply_print_gates(
+            conn, db.co, derived, {"held": [], "blanks": []},
+            {0: (date(2021, 10, 1), date(2021, 12, 31), "duration")},
+            {rev: ("revenue_sanity_resolved", "income_statement")}, lambda *a: "Q", "r",
+        )  # fmt: skip
+        cells = dict(
+            conn.execute(
+                "select p.start_date, f.value from analytics.canonical_fact f join core.period p on p.id = f.period_id "
+                "where f.company_id=%s and f.canonical_concept_id=%s and p.end_date = '2021-12-31'",
+                (db.co, rev),
+            ).fetchall()
+        )
+    q4 = date(2021, 10, 1)
+    if closes:
+        # Q4 = FY 1,303,882 - 9M 965,790
+        assert [c["value"] for c in derived] == [Decimal("338092000")]
+        assert cells[q4] == Decimal("338092000"), (cells, reasons)
+        assert cells[date(2021, 1, 1)] == Decimal("1303882000")
+        assert got >= {
+            (_OLLI, "ProductOrService=RentFromSingleFamilyProperties;", "0001562401-22-000039"),
+            (_OLLI, "", "0001562401-21-000139"),
+        }  # fmt: skip
+    else:
+        assert q4 not in cells and date(2021, 1, 1) not in cells
+        assert reasons[date(2021, 12, 31)] == "revenue_printed_not_resolved"
+
+
+def test_a_member_filed_revenue_line_is_never_proven():
+    shown = Shown(
+        company_id=1, data_point_name="revenue_sanity_resolved", period_grain="Q",
+        period_start=date(2021, 10, 1), period_end=date(2021, 12, 31), value=Decimal("338092000"),
+        tags=(_OLLI,), accession="0001562401-22-000039", source_fact_ids=(), is_derived=True,
+        claim=Claim("concept", "IS", tags=(_OLLI,)), member_line=True,
+    )  # fmt: skip
+    proof = prove_cell(shown, None, None)
+    assert proof.verdict == "UNCHECKED"
+    assert proof.reason_text.startswith("derived: the revenue line is filed under")
+
+
+@pytest.mark.integration
+def test_a_half_year_cell_that_is_blanked_carries_its_reason(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        db = _Db(conn, "0000000001")
+        accession = "0000000001-20-000002"
+        fid = db.fsn_filing(accession, "10-Q", "2020-08-01")
+        db.conn.execute(
+            "insert into fsn.line (filing_id, report, line, stmt, tag_id) values (%s,4,10,'IS',%s)",
+            (fid, db.tag("OperatingExpenses")),
+        )
+        db.value(fid, "OperatingExpenses", "2020-06-30", 2, "700")
+        db.fact(
+            "OperatingExpenses", "2020-01-01", "2020-06-30", "700", accession, "10-Q",
+            "2020-08-01",
+        )  # fmt: skip
+        served, reasons, _ = _serve_from(db, "OperatingExpenses")
+        grains = conn.execute(
+            "select period_grain, reason_code from analytics.cell_blank_reason where company_id=%s",
+            (db.co,),
+        ).fetchall()
+    assert not served
+    assert grains == [("TP", "no_revenue_line")], reasons
+
+
+def test_a_dash_is_no_zero_when_the_line_holds_a_figure_under_a_member():
+    """A company element called 'Total revenue' with a figure under a member is not a blank line."""
+    face = [("ServiceFees", "Total revenue")]
+    values = [("ServiceFees", True, "ProductOrService=Service;", Decimal(5000), 1)]
+    got = printed_revenue(face, values, dashed=frozenset({"ServiceFees"}))
+    assert got[:3] == ("revenue_printed_not_resolved", (), None)
