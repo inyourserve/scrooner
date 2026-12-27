@@ -69,11 +69,16 @@ class Cur:
         elif "set is_authoritative = false" in n:
             for f in params[0]:
                 self.conn.auth[f] = False
+        elif "to_regclass" in n:
+            self.rows = [(False,)]  # the authority event's guard: no queue in this fake
         else:
             raise AssertionError(n)
 
     def fetchall(self):
         return self.rows
+
+    def fetchone(self):
+        return self.rows[0]
 
 
 class Conn:
