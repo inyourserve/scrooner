@@ -63,6 +63,7 @@ materiality.py`) and for `mapper/main_calculator.py`'s own
 module-level registry (doc 42), applied one layer further in.
 """
 
+from datetime import date
 from decimal import Decimal
 
 import psycopg
@@ -508,17 +509,72 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
                 (captioned, list(lines)),
             )
             printed_captions = cur.fetchall()
+        # the statement's own cash lines, whatever element they carry
+        cur.execute(
+            """
+            select x.accession, t.tag, v.ddate, v.value
+            from fsn.filing x
+            join fsn.line l on l.filing_id = x.id and l.stmt = 'CF' and not l.inpth
+            join fsn.tag t on t.id = l.tag_id and t.iord = 'I'
+            join fsn.value v on v.filing_id = x.id and v.tag_id = l.tag_id and v.qtrs = 0 and v.dim_id = 0
+                and v.iprx = 0 and v.coreg = '' and v.uom = %s
+            where x.accession = any(%s) and v.value is not null
+            group by 1, 2, 3, 4
+            """,
+            (currency, sorted({row[6] for row in found})),
+        )
+        by_accession: dict[str, dict[str, dict[date, set[Decimal]]]] = {}
+        for acc, tag, day, value in cur.fetchall():
+            by_accession.setdefault(acc, {}).setdefault(tag, {}).setdefault(
+                day, set()
+            ).add(value)
+        # a loaded statement with no such figure outside a dimension: read its cash and net change under one
+        dimmed = sorted(
+            {row[6] for row in found if row[6] in face and row[6] not in by_accession}
+        )
+        dimensioned: list[tuple] = []
+        if dimmed:
+            cur.execute(
+                """
+                select x.accession, v.dim_id, t.tag, v.ddate, v.qtrs, v.value
+                from fsn.filing x
+                join fsn.line l on l.filing_id = x.id and l.stmt = 'CF' and not l.inpth
+                join fsn.tag t on t.id = l.tag_id and (t.iord = 'I' or t.tag = any(%s))
+                join fsn.value v on v.filing_id = x.id and v.tag_id = l.tag_id and (v.dim_id <> 0 or t.tag = %s)
+                    and v.iprx = 0 and v.coreg = '' and v.uom = %s
+                where x.accession = any(%s) and v.value is not null
+                group by 1, 2, 3, 4, 5, 6
+                """,
+                (
+                    list(
+                        derived_vintage.NET_CHANGE_TAGS
+                        + derived_vintage.CONTINUING_CHANGE_TAGS
+                        + (derived_vintage.UNNAMED_TOTAL_TAG,)
+                    ),
+                    derived_vintage.UNNAMED_TOTAL_TAG,
+                    currency,
+                    dimmed,
+                ),
+            )
+            dimensioned = cur.fetchall()
     rows = [
         (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
         for row in found
     ]
     served = {(r[1], r[2], r[4]) for r in rows if r[11]}
-    out = derived_vintage.CashFacts(
+    kept = [
         r[:9] if r[11] else (*r[:3], None, r[4], False, *r[6:9])
         for r in rows
         if r[11] or (r[1], r[2], r[4]) not in served
-    )
+    ]
+    lines_of = {row[4]: by_accession[row[6]] for row in found if row[6] in by_accession}
     filing_of = {row[6]: row[4] for row in found}
+    kept += derived_vintage.dimensioned_face(
+        kept, [(filing_of[row[0]], *row[1:]) for row in dimensioned]
+    )
+    out = derived_vintage.CashFacts(
+        kept + derived_vintage.statement_cash(kept, lines_of)
+    )
     out.captions = {}
     for acc, tag, caption, report, line in printed_captions:
         out.captions.setdefault((filing_of[acc], tag), []).append(

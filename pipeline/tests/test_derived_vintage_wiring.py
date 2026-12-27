@@ -211,7 +211,7 @@ def test_cash_facts_reads_every_copy_and_flags_the_authoritative_ones(monkeypatc
         stale,
     ]
     seen.clear()
-    cur = Spy([], [facts, [("a", [tag], [tag]), ("b", [], None)]])
+    cur = Spy([], [facts, [("a", [tag], [tag]), ("b", [], None)], [], []])
     got = calculate._cash_facts(type("Conn", (), {"cursor": lambda self: cur})(), 1)
     face_sql, face_params = seen[1]
     assert (

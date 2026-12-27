@@ -1680,3 +1680,143 @@ def test_x274_a_stray_figure_in_the_quarter_column_does_not_block_the_difference
     facts += _col(start, end, 2, [(TOT['cfo'], -36477), (TOT['cash_flow_investing'], -675826), (TOT['cash_flow_financing'], -207)])
     got = derived_vintage._x274(facts, start, end, None, 'net_change_does_not_tie_cash_roll')
     assert got[0] == D(-712632)
+
+
+# ---- verify 6: the statement's own cash lines, and Dhairya's ruling on derived quarters ----
+def _months(rows):
+    return {tag: {derived_vintage._month_end(day): {D(v)} for day, v in by_day} for tag, by_day in rows.items()}
+
+
+@pytest.mark.parametrize('tag,opening,closing,change', [
+    ('CashCashEquivalentsAndFederalFundsSold', 70760, 83107, 12347),   # FMNB Q1 2020: a bank's cash line
+    ('gpmt_CashForTheStatement', 0, 56338, 56338),                      # GPMT FY2015: a company element
+    ('CashEquivalentsAtCarryingValue', 2407, 151088, 148681),           # ATLX FY2019
+])
+def test_x274_the_statements_own_cash_lines_tie_whatever_element_they_carry(tag, opening, closing, change):
+    y, end, o = date(2019, 1, 1), date(2019, 12, 31), date(2018, 12, 31)
+    facts = [_row(_INCL_R, y, end, change)]
+    lines = {1: _months({tag: [(o, opening), (end, closing)]})}
+    rows = derived_vintage.statement_cash(facts, lines)
+    assert {(r[2], r[3]) for r in rows} == {(end, D(closing)), (o, D(opening))}
+    assert _x274_of(facts + rows, y, end, change) == (D(change), None)
+
+
+@pytest.mark.parametrize('lines,change', [
+    ([(date(2015, 3, 31), 100)], 100),     # DUKR Q1 2015: the opening is printed blank
+    ([(date(2014, 12, 31), 592)], -592),   # WHEN Q4 2016 shape: the closing is printed as a dash
+])
+def test_x274_a_cash_balance_printed_blank_is_zero(lines, change):
+    y, end = date(2015, 1, 1), date(2015, 3, 31)
+    facts = [_row(_INCL_R, y, end, change)]
+    rows = derived_vintage.statement_cash(facts, {1: _months({_AC: lines})})
+    assert _x274_of(facts + rows, y, end, change, 'Q1') == (D(change), None)
+    # a filing that states cash for that date leaves nothing to assume
+    missing = end if change < 0 else date(2014, 12, 31)
+    assert derived_vintage.statement_cash(facts + [_row(_AC, missing, missing, 7, 9)], {1: _months({_AC: lines})}) == []
+
+
+def test_x274_statement_lines_add_nothing_where_the_known_elements_already_tie_or_nothing_ties():
+    y, end, o = date(2019, 1, 1), date(2019, 12, 31), date(2018, 12, 31)
+    facts = [_row(_INCL_R, y, end, 10), _row(_AC, o, o, 5), _row(_AC, end, end, 15)]
+    assert derived_vintage.statement_cash(facts, {1: _months({_AC: [(o, 5), (end, 15)]})}) == []
+    other = _months({'DeclaredDividendsPayable': [(o, 1), (end, 3)]})
+    assert derived_vintage.statement_cash([_row(_INCL_R, y, end, 10)], {1: other}) == []
+
+
+def test_x274_an_fx_figure_with_cents_beside_a_whole_unit_balance_is_that_balance():
+    """NIHK FY2019: "Net Change in Cash 849.97" under the FX element, cash 850."""
+    y, end = date(2019, 1, 1), date(2019, 12, 31)
+    facts = [_row(_FX_R, y, end, '849.97'), _row(_AC, end, end, 850)]
+    assert derived_vintage._without_cash_tagged_as_fx(facts) == [facts[1]]
+    real = [_row(_FX_R, y, end, 849), _row(_AC, end, end, 850)]
+    assert derived_vintage._without_cash_tagged_as_fx(real) == real
+
+
+def test_x274_a_printed_quarter_total_mixed_from_two_vintages_does_not_block_the_one_vintage_quarter():
+    """TKLS Q4 2023: the 10-K/A prints -59,513, its restated year less the original nine months."""
+    y, cut, start, end = date(2023, 1, 1), date(2023, 9, 30), date(2023, 10, 1), date(2023, 12, 31)
+    facts = _col(y, cut, 1, [(_INCL_R, -4839)], 84034, 79195) + _col(y, end, 2, [(_INCL_R, -62581)], 84034, 21453)
+    facts += _col(y, end, 3, [(_INCL_R, -64352)], 85804, 21452) + _col(start, end, 3, [(_INCL_R, -59513)])
+    got = derived_vintage._x274(facts, start, end, D(-59513), None)
+    assert got[0] == D(-57742)
+
+
+def test_x274_a_difference_from_a_superseded_fiscal_year_is_held():
+    """ELOX Q2 2017: -208,752 is the predecessor's June year less nine months; a later filing states the calendar year."""
+    start, end = date(2017, 4, 1), date(2017, 6, 30)
+    old_year, new_year = date(2016, 7, 1), date(2017, 1, 1)
+    facts = _col(old_year, date(2017, 3, 31), 1, [(_INCL_R, -568858)], 810808, 241950)
+    facts += _col(old_year, end, 2, [(_INCL_R, -777610)], 810808, 33198)
+    assert derived_vintage._x274(facts, start, end, D(-208752), None) == (D(-208752), None)   # SMTI shape: one year
+    facts += _col(new_year, end, 5, [(_INCL_R, 11171000)], 2250000, 13421000)
+    assert derived_vintage._x274(facts, start, end, D(-208752), None) == (None, 'cash_roll_tie_miss')
+
+
+def test_x274_the_latest_columns_own_sections_serve_where_its_printed_line_is_not_the_change():
+    """GLTK Q1 2022: the line is the change before FX; sections plus FX are exactly the change in cash."""
+    y, end, o = date(2022, 1, 1), date(2022, 3, 31), date(2021, 12, 31)
+    facts = [_row(_INCL_R, y, end, -5954964), _row(TOT['cfo'], y, end, -5482318), _row(TOT['cash_flow_investing'], y, end, -83459),
+             _row(TOT['cash_flow_financing'], y, end, -389187), _row(_FX_R, y, end, 5991123),
+             _row(_TOTAL_CASH, o, o, 3670590), _row(_TOTAL_CASH, end, end, 3706749)]
+    assert derived_vintage._x274(facts, y, end, None, 'cash_roll_tie_miss') == (D(36159), None)
+
+
+def _omqs():
+    """OMQS 2025 in thousands: the year prints 2,720 before FX and FX (4,391); sections tie (1,670) exactly."""
+    y, cut, end, o = date(2025, 1, 1), date(2025, 9, 30), date(2025, 12, 31), date(2024, 12, 31)
+    sections = lambda s, e, f, cfo, cfi, cff, fx: [_row(t, s, e, v * 1000, f) for t, v in (
+        (TOT['cfo'], cfo), (TOT['cash_flow_investing'], cfi), (TOT['cash_flow_financing'], cff), (_FX_R, fx))]
+    facts = sections(y, end, 2, 7500, -3052, -1727, -4391) + [_row(_EXCL_R, y, end, 2720000, 2)]
+    facts += [_row(_AC, o, o, 2349000, 2), _row(_AC, end, end, 679000, 2)]
+    facts += sections(y, cut, 1, 5432, -2467, -2013, -2622) + [_row(_EXCL_R, y, cut, 952000, 1)]
+    return facts + [_row(_AC, o, o, 2349000, 1), _row(_AC, cut, cut, 679000, 1)]
+
+
+def test_x274_omqs_the_year_serves_its_printed_total_and_the_quarter_notes_the_filers_rounding():
+    y, start, end = date(2025, 1, 1), date(2025, 10, 1), date(2025, 12, 31)
+    assert derived_vintage._x274(_omqs(), y, end, None, 'cash_roll_tie_miss') == (D(-1671000), None)
+    assert derived_vintage._x274(_omqs(), start, end, D(0), None) == (D(0), derived_vintage.ROUNDING_NOTE)
+
+
+def test_x274_statement_lines_pair_an_opening_and_a_closing_under_two_elements_and_sum_a_total_printed_in_parts():
+    y, end, o = date(2015, 1, 1), date(2015, 3, 31), date(2014, 12, 31)
+    # GHC Q1 2015: the opening row is cash including discontinued operations, the closing row plain cash
+    facts = [_row(_INCL_R, y, end, -154619)]
+    lines = {1: _months({'CashIncludingDiscontinuedOperations': [(o, 773986)], 'CashEquivalentsAtCarryingValue': [(end, 619367)]})}
+    rows = derived_vintage.statement_cash(facts, lines)
+    assert _x274_of(facts + rows, y, end, -154619, 'Q1') == (D(-154619), None)
+    # CWCO: the statement's cash is two figures at each end
+    facts = [_row(_INCL_R, y, end, -100)]
+    lines = {1: {'CashLine': {o: {D(1000), D(50)}, end: {D(940), D(10)}}}}
+    assert {r[3] for r in derived_vintage.statement_cash(facts, lines)} == {D(1050), D(950)}
+
+
+def test_x274_a_statement_stated_under_a_dimension_is_read_at_the_dimension_that_ties():
+    """ARES 2016: the parent's cash (121,483 to 342,861) beside the consolidated funds' (159,507 to 455,280)."""
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, -625655), _row(TOT['cash_flow_investing'], y, end, -11913)]
+    name = 'CashAndCashEquivalentsPeriodIncreaseDecrease'
+    rows = [(1, 205, name, end, 4, D(221378)), (1, 205, _AC, o, 0, D(121483)), (1, 205, _AC, end, 0, D(342861)),
+            (1, 117872, _AC, o, 0, D(159507)), (1, 117872, _AC, end, 0, D(455280))]
+    added = derived_vintage.dimensioned_face(facts, rows)
+    assert {(r[0], int(r[3])) for r in added} == {('StatementCash', 121483), ('StatementCash', 342861), (name, 221378)}
+    assert _x274_of(facts + added, y, end, -637568) == (D(221378), None)
+    # no dimension's cash differs by the printed change: nothing is taken
+    assert derived_vintage.dimensioned_face(facts, rows[:1] + rows[3:]) == []
+
+
+def test_x274_an_fx_figure_that_is_the_columns_own_sections_is_its_net_change():
+    y, end = date(2019, 1, 1), date(2019, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, -45017), _row(TOT['cash_flow_financing'], y, end, 45517), _row(_FX_R, y, end, 500)]
+    assert derived_vintage._without_cash_tagged_as_fx(facts) == facts[:2]
+
+
+def test_x274_an_earlier_filings_sections_serve_only_while_the_latest_is_a_unit_away():
+    """GLTK: the latest balances are one unit from its sections plus FX; an earlier filing's are exact."""
+    y, end, o = date(2022, 1, 1), date(2022, 3, 31), date(2021, 12, 31)
+    def filing(f, fx, closing):
+        return [_row(TOT['cfo'], y, end, -5482000, f), _row(TOT['cash_flow_investing'], y, end, -83000, f),
+                _row(TOT['cash_flow_financing'], y, end, -389000, f), _row(_FX_R, y, end, fx, f),
+                _row(_TOTAL_CASH, o, o, 3670000, f), _row(_TOTAL_CASH, end, end, closing, f)]
+    assert derived_vintage._Cash(filing(1, 5991000, 3707000) + filing(2, 5991000, 3706000)).own_sections(y, end) == D(37000)
+    assert derived_vintage._Cash(filing(1, 5991000, 3707000) + filing(2, 5991000, 3756000)).own_sections(y, end) is None
