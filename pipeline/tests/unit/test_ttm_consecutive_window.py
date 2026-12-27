@@ -147,7 +147,7 @@ def test_current_quarter_ignores_future_and_non_quarter_rows():
 # ------------------------------------------------- expanded_metrics.py
 
 
-def _expanded(monkeypatch, *, metric=None, held_ends=(), **facts):
+def _expanded(monkeypatch, *, metric=None, **facts):
     """All expanded metrics; every input is six clean quarters of 5 unless given."""
     metric = metric or {}
     conn = tg._conn(
@@ -156,7 +156,6 @@ def _expanded(monkeypatch, *, metric=None, held_ends=(), **facts):
             tg.FCF_ID: metric.get("fcf", _rows()),
         }
     )
-    conn.held_ends = list(held_ends)
     series = {
         203: facts.get("revenue", _series()),
         204: facts.get("share_buybacks", _series()),
@@ -223,10 +222,10 @@ def test_every_expanded_consumer_holds_on_its_held_input(monkeypatch, on, inp, n
     assert row["is_null_reason"] == f"guard:non_contiguous_ttm_window:{inp}"
 
 
-def test_a_quarter_held_in_both_ebitda_and_fcf_is_still_the_current_quarter(
+def test_a_filed_quarter_held_in_every_input_is_still_the_current_quarter(
     monkeypatch, on
 ):
-    """Only the null metric rows know the newest quarter: every concept input lacks it too."""
+    """Only the latest filing (period 2026-06-30) knows the quarter: every input lacks it."""
     shifted = {
         n: _series(drop=(0,), old="5")
         for n in ("revenue", "share_buybacks", "dividends_paid")
@@ -235,7 +234,6 @@ def test_a_quarter_held_in_both_ebitda_and_fcf_is_still_the_current_quarter(
     rows = _expanded(
         monkeypatch,
         metric={"ebitda": old, "fcf": old},
-        held_ends=[date(2026, 6, 30)],
         **shifted,
     )
     assert {rows[n]["value"] for _i, n in CONSUMERS} == {None}
@@ -253,7 +251,8 @@ def test_total_shareholder_yield_never_prices_a_held_component_as_zero(monkeypat
 # --------------------------------------------------- price_metrics.py
 
 
-def _price(monkeypatch, **drops):
+def _price(monkeypatch, filed=date(2026, 6, 30), **drops):
+    monkeypatch.setattr(ttm_guards, "expected_period_end", lambda *_a: filed)
     base = {
         "diluted_eps": "2",
         "revenue": "25",
@@ -322,6 +321,13 @@ def test_pe_uses_net_income_over_the_current_window_when_eps_is_held(monkeypatch
     held = _price(monkeypatch, diluted_eps=(0,), net_income=(0,))["trailing_pe"]
     assert held["value"] is None
     assert held["is_null_reason"] == "guard:non_contiguous_ttm_window:net_income"
+
+
+def test_price_metrics_hold_when_the_latest_filed_quarter_has_no_input(monkeypatch, on):
+    """The newest 10-Q is filed but none of its lines are served: last year's sum is not trailing."""
+    rows = _price(monkeypatch, filed=date(2026, 9, 30))
+    for name in ("trailing_pe", "price_to_sales", "dividend_yield", "fcf_yield"):
+        assert rows[name]["value"] is None, name
 
 
 def test_a_label_that_lies_about_its_dates_is_not_consecutive(monkeypatch, on):
@@ -466,3 +472,16 @@ def test_every_registry_ttm_metric_is_computed_by_a_module_that_applies_the_rule
         n for n in ttm_metrics if metrics[n].calculator == "mapper/expanded_metrics.py"
     }
     assert expanded <= {m for _i, m in CONSUMERS}
+
+
+def test_current_quarter_is_the_newer_of_the_filing_and_the_inputs(monkeypatch):
+    for filed, want in (
+        (date(2026, 9, 30), date(2026, 9, 30)),
+        (date(2026, 3, 31), date(2026, 6, 30)),
+        (None, date(2026, 6, 30)),
+    ):
+        monkeypatch.setattr(
+            ttm_guards, "expected_period_end", lambda *_a, end=filed: end
+        )
+        got = ttm_guards.current_quarter_end(None, 1, _rows(), date(2026, 10, 22))
+        assert got == want

@@ -347,30 +347,6 @@ def _load_quarter_rows(
         return ttm_guards.rows_from_tuples(cur.fetchall())
 
 
-def _newest_metric_quarter_end(
-    conn: psycopg.Connection, company_id: int, metric_definition_ids: list[int]
-) -> date | None:
-    """Newest quarter these metrics have a row for, HELD (null) rows included."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            select max(mv.period_end) from analytics.metric_value mv
-            where mv.company_id = %s and mv.metric_definition_id = any(%s)
-              and mv.period_label in ('Q1', 'Q2', 'Q3', 'Q4') and mv.period_end <= %s
-              and mv.period_end - mv.period_start + 1 between %s and %s
-            """,
-            (
-                company_id,
-                metric_definition_ids,
-                date.today(),
-                ttm_guards.QUARTER_MIN_DAYS,
-                ttm_guards.QUARTER_MAX_DAYS,
-            ),
-        )
-        row = cur.fetchone()
-    return row[0] if row else None
-
-
 def _apply_window_guard(
     conn: psycopg.Connection,
     company_id: int,
@@ -691,27 +667,14 @@ def calculate_expanded_metrics_for_company(
     revenue_q = _quarters("revenue")
     buybacks_q = _quarters("share_buybacks")
     dividends_q = _quarters("dividends_paid")
-    # RF-01: the company's current quarter, from every TTM input this module sums
-    # (held metric rows included). Empty with the rule off: nothing is computed.
+    # RF-01: every window ends at the company's current quarter. Empty with the rule off.
     window_mode = rule_flags.rule_mode(rule_flags.RF01_CONSECUTIVE_WINDOW)
     current_end: tuple[date | None, ...] = ()
     if window_mode != rule_flags.OFF:
-        ends = (
-            ttm_guards.newest_quarter_end(
-                [
-                    r
-                    for s in (revenue_q, buybacks_q, dividends_q)
-                    for r in _dated_rows(s)
-                ],
-                as_of,
-            ),
-            _newest_metric_quarter_end(
-                conn,
-                company_id,
-                [metric_ids[m] for m in ("ebitda", "fcf") if m in metric_ids],
-            ),
-        )
-        current_end = (max((e for e in ends if e), default=None),)
+        dated = [
+            r for s in (revenue_q, buybacks_q, dividends_q) for r in _dated_rows(s)
+        ]
+        current_end = (ttm_guards.current_quarter_end(conn, company_id, dated, as_of),)
     ebitda_ttm = _ebitda_ttm(conn, company_id, metric_ids["ebitda"], *current_end)
     # RF-01: when the window guard (mode "on") hid the sum, say so instead of
     # the legacy "missing" wording; dependents inherit the same reason.

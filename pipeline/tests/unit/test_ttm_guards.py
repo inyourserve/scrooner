@@ -272,9 +272,6 @@ class ScriptedCursor:
             self._rows = self.conn.bounds_rows
         elif "max(lf.period_of_report)" in sql:  # expected period (staleness SQL)
             self._rows = [(self.conn.expected,)]
-        elif "max(mv.period_end)" in sql:  # RF-01 current quarter, held rows included
-            ends = [r.end for m in params[1] for r in self.conn.metric_rows.get(m, ())]
-            self._rows = [(max([*ends, *self.conn.held_ends], default=None),)]
         elif "mv.period_start" in sql:  # RF-01 dated query
             ordered = self.conn.ordered(params[1])[:12]
             self._rows = [(r.value, r.start, r.end, r.label) for r in ordered]
@@ -299,7 +296,6 @@ class ScriptedConnection:
         self.expected = expected
         self.metric_rows = metric_rows  # metric_definition_id -> list[QuarterRow]
         self.bounds_rows = list(bounds_rows)
-        self.held_ends = []  # ends of null (held) ebitda/fcf quarter rows
         self.executed = []
         self.rows = []
 

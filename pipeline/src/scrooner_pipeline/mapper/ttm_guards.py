@@ -410,3 +410,13 @@ def load_quarter_bounds(
             if key not in by_key or end > by_key[key][1]:
                 by_key[key] = (start, end)
     return out
+
+
+def current_quarter_end(
+    conn: Any, company_id: int, rows: list[QuarterRow], today: date
+) -> date | None:
+    """The quarter a trailing window must end at: the latest periodic filing's period
+    (`expected_period_end`), or a newer quarter that already has a value. A filed quarter
+    with no value in any input is held or missing, so it still counts here."""
+    ends = (newest_quarter_end(rows, today), expected_period_end(conn, company_id))
+    return max((e for e in ends if e is not None), default=None)

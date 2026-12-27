@@ -545,13 +545,15 @@ def calculate_price_metrics_for_company(
     if anchor is not None:
         fy, fp = anchor
         if window_on:
-            # The current quarter comes from every additive series, so one held
-            # input never moves the whole window back to an older quarter.
+            # The current quarter is the company's, never one input's: a held
+            # input does not move the whole window back to an older quarter.
             dated = {
                 name: _dated_rows(per_share_original.get(name, series), set(series))
                 for name, series in quarterly.items()
             }
-            current_end = ttm_guards.newest_quarter_end(
+            current_end = ttm_guards.current_quarter_end(
+                conn,
+                company_id,
                 [
                     r
                     for name, rows_ in dated.items()
