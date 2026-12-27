@@ -1,0 +1,47 @@
+name: Company universe weekly (raw.company_universe; one request to sec.gov)
+
+# Collector job: fetch SEC company_tickers.json (ONE request, through the shared SEC budget: DATABASE_URL is set, so
+# common/sec_rate.py takes PgSecGate), keep the payload in Storage, upsert raw.company_universe. Raw only: it creates no
+# core or analytics row. New CIKs are then in the nightly filing-index scope (jobs/incremental.py) from the next index date.
+# Freshness: `scrooner-operations --fail-on-alert` (nightly refresh) goes red when the list is older than 8 days.
+# On by default; set the repository variable COMPANY_UNIVERSE_WEEKLY to "off" to stop the schedule. A manual dispatch from
+# main always runs. Light (one request, ~10k-row upsert), so it is not in the heavy-db-jobs queue.
+on:
+  schedule:
+    - cron: "37 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: company-universe-weekly
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.COMPANY_UNIVERSE_WEEKLY != 'off')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: CI is green for this code (before any production write)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/heavy_job_guard.sh require-green
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --project pipeline --locked
+      - run: uv run --project pipeline scrooner-bootstrap universe | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash  # explicit bash adds pipefail, so tee cannot hide a failure

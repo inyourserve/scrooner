@@ -105,6 +105,7 @@ def _jobs(text):
 
 WRITERS = {
     "certificate-autoload.yml": ["autoload"],
+    "company-universe-weekly.yml": ["collect"],
     "exception-queue-sync.yml": ["sync"],
     "onboard-company-filings.yml": ["wait-for-fsn-write"],
     "onboard-company-identity.yml": ["wait-for-fsn-write"],

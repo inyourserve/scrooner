@@ -34,6 +34,15 @@ class FreshnessTarget:
 
 FRESHNESS_TARGETS = (
     FreshnessTarget(
+        # The list of registrants the collector knows. Nothing refreshed it from 2026-08-13 (it was a hand-run
+        # command), so successor registrants created since were never discovered (doc 02, 2026-12-27).
+        # company-universe-weekly.yml refreshes it; every row SEC still lists gets a new collected_at.
+        "company_universe",
+        "select max(collected_at) from raw.company_universe",
+        "select count(*) from raw.company_universe",
+        timedelta(days=8),
+    ),
+    FreshnessTarget(
         "sec_companyfacts",
         "select max(fetched_at) from raw.sec_companyfacts",
         "select count(*) from raw.sec_companyfacts",

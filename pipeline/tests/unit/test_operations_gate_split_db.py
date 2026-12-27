@@ -256,3 +256,23 @@ def test_null_cik_transient_error_is_never_hidden(conn):
 
     assert transient("0000000009") == 1
     assert transient(None) == 0
+
+
+@pytest.mark.parametrize(
+    ("age_days", "alert"),
+    [
+        (7, None),
+        (9, "freshness_stale:company_universe"),
+        (None, "freshness_missing:company_universe"),
+    ],
+)
+def test_company_universe_freshness_on_real_sql(conn, age_days, alert):
+    conn.execute("delete from raw.company_universe")
+    if age_days is not None:
+        conn.execute(
+            "insert into raw.company_universe (cik, ticker, company_name, collected_at)"
+            " values ('0000320193', 'AAPL', 'Apple Inc.', now() - make_interval(days => %s))",
+            (age_days,),
+        )
+    found = [a for a in evaluate_alerts(_snap(conn)) if a.endswith(":company_universe")]
+    assert found == ([alert] if alert else [])
