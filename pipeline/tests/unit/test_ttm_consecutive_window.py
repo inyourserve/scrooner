@@ -385,17 +385,180 @@ def test_ttm_module_holds_on_a_held_quarter(on, held):
     assert ttm._ttm_sum(_periods(drop=(held,)), 2026, "Q2") == (None, [])
 
 
-def test_ytd_route_is_used_only_with_the_rule_off(monkeypatch):
-    """YTD + prior year - prior YTD covers the same twelve months, but one quarter is held: the rule holds the TTM."""
-    ytd = [
-        (date(2026, 1, 1), date(2026, 6, 30), D("10"), [21], 9),
-        (date(2025, 1, 1), date(2025, 12, 31), D("20"), [22], 9),
-        (date(2025, 1, 1), date(2025, 6, 30), D("10"), [23], 9),
+TAG, USD, EUR = 9, 1, 2
+YTD_26, FY_25, YTD_25 = (
+    (date(2026, 1, 1), date(2026, 6, 30)),
+    (date(2025, 1, 1), date(2025, 12, 31)),
+    (date(2025, 1, 1), date(2025, 6, 30)),
+)
+FY_24 = (date(2024, 1, 1), date(2024, 12, 31))
+Q2_25, K_25, Q2_26 = (
+    (51, date(2025, 8, 1)),
+    (52, date(2026, 2, 1)),
+    (53, date(2026, 8, 1)),
+)
+
+
+def _copy(fact_id, filing, span, value, derived=False, unit=USD):
+    return (fact_id, *filing, unit, *span, D(value), derived)
+
+
+# amounts are far above the $1 rounding slack of SAME_BASIS
+# one basis: each later filing re-prints an earlier period unchanged
+COPIES = [
+    _copy(23, Q2_25, YTD_25, "10000"),
+    _copy(30, Q2_25, FY_24, "18000"),
+    _copy(22, K_25, FY_25, "20000"),
+    _copy(31, K_25, FY_24, "18000"),
+    _copy(21, Q2_26, YTD_26, "11000"),
+    _copy(32, Q2_26, YTD_25, "10000"),
+]
+DURATIONS = [
+    (*YTD_26, D("11000"), [21], TAG),
+    (*FY_25, D("20000"), [22], TAG),
+    (*YTD_25, D("10000"), [23], TAG),
+]
+
+
+def _route(copies=COPIES, held=(), durations=DURATIONS, drop=(2,)):
+    facts = _periods(drop=drop, durations=durations)
+    facts.copies = lambda src: list(copies) if src == TAG else []
+    facts.held_cells = lambda: set(held)
+    return facts
+
+
+def _swap(*rows):
+    """COPIES with the rows of the same fact id replaced."""
+    ids = {r[0]: r for r in rows}
+    return [ids.get(r[0], r) for r in COPIES]
+
+
+HELD = (None, [])
+
+
+def test_ytd_route_fills_a_missing_quarter_from_printed_inputs_of_one_vintage(on):
+    assert ttm._ttm_sum(_route(), 2026, "Q2") == (D("21000"), [21, 22, 23])
+
+
+def test_ytd_route_is_not_used_when_the_four_quarters_are_there(on):
+    assert ttm._ttm_sum(_route(drop=()), 2026, "Q2") == (D("20"), [4, 3, 2, 1])
+
+
+@pytest.mark.parametrize(
+    "copies",
+    [
+        # the newest 10-Q restates the prior-year half: FY2025 is still on the old basis
+        _swap(_copy(32, Q2_26, YTD_25, "9000")),
+        # the 10-K restates an earlier year: a break between the 2025 10-Q and the 10-K
+        _swap(_copy(31, K_25, FY_24, "17000")),
+        # a 10-Q between the 10-K and the newest one restates the year
+        [*COPIES, _copy(33, (54, date(2026, 5, 1)), FY_25, "19000")],
+    ],
+    ids=["prior_ytd_restated", "earlier_year_restated", "year_restated_between"],
+)
+def test_ytd_route_holds_on_mixed_vintage(on, copies):
+    assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
+
+
+def test_ytd_route_holds_when_nothing_ties_the_filings_together(on):
+    """No witness: the newest filing re-prints no earlier period, so one basis is not shown."""
+    assert ttm._ttm_sum(_route([c for c in COPIES if c[0] != 32]), 2026, "Q2") == HELD
+
+
+def test_ytd_route_takes_inputs_that_are_all_on_the_restated_basis(on):
+    """The newest filing restated the prior half, but all three inputs come from filings after the restatement."""
+    recast = (55, date(2026, 8, 15))
+    copies = [
+        *_swap(_copy(32, Q2_26, YTD_25, "9000")),
+        _copy(41, recast, YTD_26, "11000"),
+        _copy(42, recast, FY_25, "19000"),
+        _copy(43, recast, YTD_25, "9000"),
     ]
-    facts = _periods(drop=(2,), durations=ytd)
-    assert ttm._ttm_sum(facts, 2026, "Q2") == (D("20"), [21, 22, 23])
-    monkeypatch.setenv(flags.ENV_ENABLED, RULE)
-    assert ttm._ttm_sum(facts, 2026, "Q2") == (None, [])
+    durations = [
+        (*YTD_26, D("11000"), [41], TAG),
+        (*FY_25, D("19000"), [42], TAG),
+        (*YTD_25, D("9000"), [43], TAG),
+    ]
+    facts = _route(copies, durations=durations)
+    assert ttm._ttm_sum(facts, 2026, "Q2") == (D("21000"), [41, 42, 43])
+
+
+def test_ytd_route_holds_on_a_held_year(on):
+    assert ttm._ttm_sum(_route(held=[("FY", FY_25[1])]), 2026, "Q2") == HELD
+
+
+def test_a_held_cell_that_is_not_an_input_does_not_hold(on):
+    held = [("Q", FY_25[1]), ("FY", FY_24[1]), ("Q", YTD_26[1])]
+    assert ttm._ttm_sum(_route(held=held), 2026, "Q2")[0] == D("21000")
+
+
+@pytest.mark.parametrize("absent", [0, 1, 2])
+def test_ytd_route_holds_when_an_input_has_no_served_value(on, absent):
+    durations = [d for i, d in enumerate(DURATIONS) if i != absent]
+    assert ttm._ttm_sum(_route(durations=durations), 2026, "Q2") == HELD
+
+
+@pytest.mark.parametrize("row", [COPIES[0], COPIES[2], COPIES[4]], ids=lambda r: r[0])
+def test_ytd_route_holds_on_a_derived_input(on, row):
+    copies = [*(c for c in COPIES if c[0] != row[0]), (*row[:7], True)]
+    # an equal printed copy in the same filing keeps the basis itself intact
+    copies.append((90, *row[1:]))
+    assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
+
+
+def test_ytd_route_holds_when_an_input_is_not_one_printed_fact(on):
+    two = [DURATIONS[0], (*FY_25, D("20000"), [22, 31], TAG), DURATIONS[2]]
+    other = [DURATIONS[0], (*FY_25, D("20500"), [22], TAG), DURATIONS[2]]
+    for durations in (two, other):
+        assert ttm._ttm_sum(_route(durations=durations), 2026, "Q2") == HELD
+
+
+def test_ytd_route_holds_on_two_currencies(on):
+    copies = _swap(_copy(22, K_25, FY_25, "20000", unit=EUR))
+    assert ttm._ttm_sum(_route(copies), 2026, "Q2") == HELD
+
+
+def test_ytd_route_needs_its_evidence_and_never_serves_per_share_values(on):
+    bare = _periods(drop=(2,), durations=DURATIONS)
+    assert ttm._ttm_sum(bare, 2026, "Q2") == HELD
+    per_share = _route()
+    per_share.per_share = True
+    assert ttm._ttm_sum(per_share, 2026, "Q2") == HELD
+
+
+def _q4(held=()):
+    """Anchor Q4 2025 with Q3 missing: the route is the filed fiscal year itself."""
+    q4 = (date(2025, 10, 1), date(2025, 12, 31))
+    facts = ttm.FactsByPeriod({(2025, "Q4"): (D("5"), [1], *q4)})
+    facts.durations = [(*FY_25, D("20000"), [22], TAG)]
+    facts.copies = lambda _src: COPIES
+    facts.held_cells = lambda: set(held)
+    return facts
+
+
+def test_ytd_route_at_the_fourth_quarter_is_the_printed_year_unless_held(on):
+    assert ttm._ttm_sum(_q4(), 2025, "Q4") == (D("20000"), [22])
+    assert ttm._ttm_sum(_q4([("FY", FY_25[1])]), 2025, "Q4") == HELD
+
+
+def test_ytd_route_reads_a_first_quarter_as_a_quarter_cell(on):
+    row = _copy(1, Q2_26, (date(2026, 1, 1), date(2026, 3, 31)), "5")
+    assert ttm._any_held([row], {("Q", date(2026, 3, 31))})
+    assert not ttm._any_held([row], {("FY", date(2026, 3, 31))})
+
+
+def test_two_values_for_one_quarter_are_not_filled(on):
+    facts = _route(drop=())
+    facts.alts = {k: [v] for k, v in facts.items()}
+    key = next(iter(facts.alts))
+    facts.alts[key].append((D("6"), [99], *facts.alts[key][0][2:]))
+    assert ttm._ttm_sum(facts, 2026, "Q2") == HELD
+
+
+def test_with_the_rule_off_the_route_needs_no_evidence(monkeypatch):
+    monkeypatch.delenv(flags.ENV_ENABLED, raising=False)
+    facts = _periods(drop=(2,), durations=DURATIONS)
+    assert ttm._ttm_sum(facts, 2026, "Q2") == (D("21000"), [21, 22, 23])
 
 
 def test_margin_and_return_rows_state_the_rule(monkeypatch, on):
