@@ -123,3 +123,14 @@ Serve conditions:
 2. Read the untested years: the other Lincoln, VICI and Banner years, and Dime FY2024's 50,000 other borrowings, at 1 cell each.
 
 Verdict: PASS for merge. Serve after conditions 1 and 2.
+
+### X270: PASS on 6eafb6a82 WITHDRAWN (approver, 2026-12-27)
+
+The caption-claim population diff (`.runs/2026-12-27-x270-caption-claim-diff.csv`: 74 rows at 10 companies, 0 to blank or zero) found 6 WRONG cells, FILING-CHECKED. DY (4) and HALO (2) added accrued insurance or other long-term liabilities, because the claim read the XBRL element label ("Long-term debt") instead of the printed face caption.
+
+Merge is held. The new head must:
+- claim by the printed R-page caption only;
+- carry fixtures DY and HALO (a non-debt line is never claimed) and Banner (FHLB still claimed);
+- identify Peoples' "Other (4)" from the note text, or hold it. Fed funds stay non-debt under 2026-11-14 d.
+
+Then the approver re-reviews, and serve condition 1's 10-cell caption sample runs on the new head.
