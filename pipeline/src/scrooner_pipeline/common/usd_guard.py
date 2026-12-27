@@ -496,7 +496,9 @@ def _company_inputs(
             row = merged.setdefault((cid, _base(name), end, fp or ""), [set(), False])
             if unit is not None:
                 row[1] = True
-                if code := input_currency(unit, copies, homes.get(cid), accession, zero):
+                if code := input_currency(
+                    unit, copies, homes.get(cid), accession, zero
+                ):
                     row[0].add(code)
     out: dict[int, dict[str, list[_Input]]] = {}
     for (cid, base, end, fp), (found, linked) in merged.items():
