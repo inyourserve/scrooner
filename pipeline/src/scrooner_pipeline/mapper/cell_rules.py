@@ -20,8 +20,14 @@ from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
+from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
     COMBINED_INTEREST_BADGE,
+    EQUITY_METHOD_BADGE as EQUITY_METHOD_BADGE,
+    EXCLUDES_INTEREST_BADGE as EXCLUDES_INTEREST_BADGE,
+    COMBINED_INTEREST_EQUITY_BADGE as COMBINED_INTEREST_EQUITY_BADGE,
+    EXCLUDES_INTEREST_EQUITY_BADGE as EXCLUDES_INTEREST_EQUITY_BADGE,
+    EXCLUDES_INTEREST_EQUITY_FLAG as EXCLUDES_INTEREST_EQUITY_FLAG,
     INTEREST_SPLIT_BADGE,
 )
 
@@ -619,7 +625,7 @@ def authority_gate(conn, cells: list[dict], stats: dict) -> list[dict]:
 @dataclass(frozen=True)
 class BandLine:
     tag: str
-    kind: str  # IE, II, netint, mixed, other, IEcap (resolve_is.kind)
+    kind: str  # IE, II, netint, mixed, other, IEcap, IEcost (resolve_is.kind)
     value: Decimal  # the fact as filed
     weight: (
         Decimal | None
@@ -832,6 +838,25 @@ X243_REASONS = {
     X243_IMPAIRMENT: "the filing's D&A line also names impairment or a write-down, and the filing does not show it was zero",
     X243_UNVERIFIED: "it cannot be told from the filing whether this D&A figure holds an impairment or write-down",
 }
+
+
+# X253 (Dhairya 2026-12-26): an other-income or interest cell the X253 rules cannot settle is held as not yet verified.
+LATEST_PRINT_UNAVAILABLE = "latest_print_unavailable"
+X253_AFUDC_NOT_SPLIT = "x253_afudc_not_split"
+X253_INTEREST_NOT_PLACED = "x253_interest_not_placed"
+X253_ONLY_INTEREST_LINE = "x253_only_interest_line"
+X253_REASONS = {
+    LATEST_PRINT_UNAVAILABLE: "a later annual report gives another figure for this year that cannot be served yet, so the first-reported figure is not shown",
+    X253_AFUDC_NOT_SPLIT: "the capitalized-financing line holds equity AFUDC and the filing's figures do not split it",
+    X253_INTEREST_NOT_PLACED: "the filing does not show whether this line holds the separately reported interest income",
+    X253_ONLY_INTEREST_LINE: "the only other-income line in the filing is the one reported as interest income",
+}
+# X272 (2026-12-27): capex net of disposals. The rule itself is common/print_rules.capex_net_of_disposals.
+X272_REASONS = {
+    CAPEX_NET_OF_DISPOSALS: "the filing prints property and equipment purchases only netted against sales, not as a separate purchase amount",
+}
+# every hold the display gate shows as not yet verified
+HELD_REASONS = {**X243_REASONS, **X253_REASONS, **X272_REASONS}
 
 
 # X242: a cash-flow change line led by trade receivables stays the cf_ar_change line when the only other thing it names is

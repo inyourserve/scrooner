@@ -1,4 +1,4 @@
-"""Two rules on what a filing print may serve (X262). Pure; the DB side is mapper/print_gates.py.
+"""Rules on what a filing print may serve (X262, X272). Pure; the DB side is mapper/print_gates.py.
 
 1. Revenue never comes from an expense element or an expense calc branch (4075: 'Total operating expenses' served as the
    revenue of a company whose 10-K says it generated no revenues).
@@ -36,6 +36,122 @@ _HEADER = re.compile(
 _MEZZANINE = re.compile(
     r"^(TemporaryEquity\w*|RedeemableNoncontrollingInterest\w*(CarryingAmount|Value)\w*)$"
 )
+
+# X272 (2026-12-27): capex net of disposals. A printed line that nets a sale of property and equipment against its
+# purchase is never capex. Judged from the filing's own caption, never from the element the line is tagged with (NXT
+# FY2017: 'Proceeds from sale / purchase of property & equipment, net', tagged PaymentsToAcquirePropertyPlantAndEquipment).
+CAPEX_NET_OF_DISPOSALS = "capex_net_of_disposals"
+# the elements that state a gross purchase; a second printed amount of the same filing is taken from one of these
+CAPEX_PURCHASE_ELEMENTS = (
+    "PaymentsToAcquirePropertyPlantAndEquipment",
+    "PaymentsToAcquireProductiveAssets",
+)
+_PPE_ASSET = re.compile(
+    r"propert(y|ies)|\bplants?\b|equipment|\bp ?& ?e\b|\bppe\b|(fixed|capital|productive) assets?|capital expenditures?|premises"
+)
+_PURCHASE = re.compile(
+    r"purchas|acqui(re|red|res|ring|sition)|addition|expenditure|invest(ment|ments|ed|ing)? in\b|payments? (for|to)\b"
+)
+_DISPOSAL = re.compile(
+    r"\bsales?\b|\bsold\b|dispos(al|als|ed|ition|itions)\b|divest|\bproceeds\b"
+)
+# 'Premises and equipment, net of disposals' names no purchase, but netting a disposal off says there is one
+_NETTED = re.compile(r"\bnet of (the )?(proceeds|dispos|sales?\b)")
+# words that look like a disposal or a purchase and are neither
+_NOT_A_SIDE = re.compile(
+    r"(held|available)[ -]for[ -](re)?sale|(for|to) (re)?sale\b|\bfor resale|to be sold|point[ -]of[ -]sale|sales[ -]type leases?|"
+    r"(government )?grants? proceeds|cost of sales|sales tax(es)?|sales (equipment|offices?|and marketing)|"
+    r"(subject to|under|pending) (a )?sale[ -]?(and[ -])?lease[ -]?backs?|"
+    r"proceeds (from|of) (the )?(\w+ )?(borrowings?|debt|loans?|notes?|issuance|financing|grants?)|"
+    r"acquired (in|through|under|by|from)\b|\bof (previously |newly )?acquired|cash acquired"
+)
+
+
+# A line stored under its element's taxonomy label has no printed caption to judge: FSN keeps that label for some
+# filings whose page prints another one (RDN 0000890926-21-000092 prints 'Purchases of property and equipment', stored
+# as 'Payments for (Proceeds from) Productive Assets'). Of the standard us-gaap labels in fsn.tag only this one reads
+# as combined (query 2026-12-27).
+_STANDARD_LABELS = frozenset({"payments for (proceeds from) productive assets"})
+
+
+def capex_net_of_disposals(caption: str | None) -> bool:
+    """True when one printed caption covers both a sale/disposal/proceeds and a purchase/acquisition/addition of
+    property and equipment (X272). No printed caption (none stored, or only the element's standard label) is no
+    evidence: False."""
+    plain = " ".join((caption or "").lower().split())
+    if plain in _STANDARD_LABELS:
+        return False
+    text = _NOT_A_SIDE.sub(" ", plain)
+    bought = _PURCHASE.search(text) or _NETTED.search(text)
+    return bool(_PPE_ASSET.search(text) and bought and _DISPOSAL.search(text))
+
+
+# figures that are not cash paid or received: never a gross purchase or a sale proceed
+_NOT_CASH = re.compile(
+    r"accru|payable|non-?cash|unpaid|not (yet )?paid|liabilit|leases?\b|included in|change in|financ|exchange|deposit|"
+    r"carrying|book value|held for sale|receivable"
+)
+_GAIN = re.compile(r"\b(gains?|loss(es)?)\b")
+_CAPTION_AMOUNT = re.compile(
+    r"\b((?:19|20)\d\d),\s*(\$\s?\(?[\d,]+(?:\.\d+)?\)?|nil\b)(\s*(?:thousand|million|billion))?"
+)
+
+
+# A figure counts only when its caption opens by saying what it is: not a phrase that merely mentions buying or selling
+# (OMER 'Reduction of equipment cost basis due to assets purchased with grant funding'; FLG 'Dispositions of premises
+# and equipment', a non-cash disclosure under the cash flow statement).
+_OPENS_PURCHASE = re.compile(
+    r"^\W*(gross |cash )?(purchases?|additions?|acquisitions?|capital expenditures?|expenditures?|payments?|investments?)\b"
+)
+_OPENS_SALE = re.compile(r"^\W*((gross |cash )?proceeds\b|sales? of\b)")
+
+
+def purchase_caption(caption: str | None) -> bool:
+    """A printed line that states purchases or additions of property and equipment, gross and in cash."""
+    text = _NOT_A_SIDE.sub(" ", (caption or "").lower())
+    return bool(
+        _OPENS_PURCHASE.search(text)
+        and _PPE_ASSET.search(text)
+        and not (_DISPOSAL.search(text) or _GAIN.search(text) or _NOT_CASH.search(text))
+    )
+
+
+def sale_proceeds_caption(caption: str | None) -> bool:
+    """A printed line that states what was received for property and equipment sold."""
+    text = _NOT_A_SIDE.sub(" ", (caption or "").lower())
+    return bool(
+        _OPENS_SALE.search(text)
+        and _PPE_ASSET.search(text)
+        and not (_PURCHASE.search(text) or _GAIN.search(text) or _NOT_CASH.search(text))
+    )
+
+
+def gain_on_sale_caption(caption: str | None) -> bool:
+    """A gain or loss on property sold: evidence that there were sales."""
+    text = (caption or "").lower()
+    return bool(
+        _GAIN.search(text)
+        and _DISPOSAL.search(text)
+        and re.search(r"propert|plant|equipment|premises|assets?\b", text)
+    )
+
+
+def caption_sales(caption: str | None, year: int) -> tuple[Decimal, str] | None:
+    """The sales a combined caption itself prints for `year` ('..., net of sales: 2022, $1; 2021, $41'): (amount as
+    printed, unit word or ''). 'nil' is a printed zero; a bracketed figure is negative. None: nothing printed for that
+    year, or two different figures for it."""
+    found = {
+        (
+            Decimal(0)
+            if amount == "nil"
+            else Decimal(re.sub(r"[$,()\s]", "", amount))
+            * (-1 if "(" in amount else 1),
+            unit.strip(),
+        )
+        for y, amount, unit in _CAPTION_AMOUNT.findall((caption or "").lower())
+        if int(y) == year
+    }
+    return found.pop() if len(found) == 1 else None
 
 
 def revenue_from_expense(tag: str, arcs: Mapping[tuple[str, str], Decimal]) -> bool:

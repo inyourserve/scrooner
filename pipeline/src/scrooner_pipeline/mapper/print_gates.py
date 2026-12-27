@@ -4,8 +4,9 @@ resolver direct claims, derived quarters). A refused cell is not written; its ke
 from __future__ import annotations
 
 import csv
+import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,15 +15,22 @@ import psycopg
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
+    CAPEX_NET_OF_DISPOSALS,
+    CAPEX_PURCHASE_ELEMENTS,
+    caption_sales,
     NO_REVENUE_LINE,
     NOT_RESOLVED,
     REVENUE_LINE_UNVALUED,
     TOTAL_FAILS_FOOTING,
     authoritative_print,
     calc_fails,
+    capex_net_of_disposals,
+    gain_on_sale_caption,
     period_signs,
     printed_revenue,
+    purchase_caption,
     revenue_from_expense,
+    sale_proceeds_caption,
     ties_balance_identity,
     total_fails_footing,
 )
@@ -380,6 +388,287 @@ def _unfooted_totals(
     return {i: verdict[key] for i, key in wanted.items() if key in verdict}
 
 
+CAPEX_CONCEPTS = {"capex", "capex_resolved"}
+
+
+_PPE_NOTE = re.compile(r"(?i)propert|premises|equipment|fixed asset|cash flow")
+_UNIT = {"thousand": 1000, "million": 10**6, "billion": 10**9}
+_SCALES = {
+    -3,
+    -6,
+    -9,
+}  # the statement's scale a bare caption figure is read at (fsn dcml)
+
+
+def _quarters_of(start: date | None, end: date) -> int:
+    return round(((end - start).days + 1) / 91.31) if start else 0
+
+
+def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]]:
+    """cell index -> its sources (accession, element, value, end, quarters, net?) for the cells with a combined line."""
+    fact_ids = sorted({i for c in cells for i in c.get("source_fact_ids") or []})
+    value_ids = sorted({i for c in cells for i in c.get("source_value_ids") or []})
+    facts, values = {}, {}
+    if fact_ids:
+        for i, acc, tag, value, start, end in conn.execute(
+            """
+            select f.id, g.accession_number, k.tag, f.value, p.start_date, p.end_date from core.fact f
+              join core.filing g on g.id = f.filing_id join core.concept k on k.id = f.concept_id
+              join core.period p on p.id = f.period_id
+             where f.id = any(%s)
+            """,
+            (fact_ids,),
+        ).fetchall():
+            facts[i] = (acc, tag, value, end, _quarters_of(start, end))
+    if value_ids:
+        for i, acc, tag, value, ddate, qtrs in conn.execute(
+            """
+            select v.id, f.accession, t.tag, v.value, v.ddate, v.qtrs from fsn.value v
+              join fsn.filing f on f.id = v.filing_id join fsn.tag t on t.id = v.tag_id
+             where v.id = any(%s)
+            """,
+            (value_ids,),
+        ).fetchall():
+            values[i] = (acc, tag, value, ddate, qtrs)
+    sources = [
+        [facts[i] for i in c.get("source_fact_ids") or [] if i in facts]
+        + [values[i] for i in c.get("source_value_ids") or [] if i in values]
+        for c in cells
+    ]
+    accessions = sorted({s[0] for row in sources for s in row})
+    if not accessions:
+        return {}
+    captions: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for acc, tag, label in conn.execute(
+        """
+        select f.accession, t.tag, l.plabel from fsn.filing f
+          join fsn.line l on l.filing_id = f.id and l.stmt = 'CF' and not l.inpth
+          join fsn.tag t on t.id = l.tag_id
+         where f.accession = any(%s) and t.tag = any(%s)
+        """,
+        (accessions, sorted({s[1] for row in sources for s in row})),
+    ).fetchall():
+        captions[(acc, tag)].add(label or "")
+    out = {}
+    for i, row in enumerate(sources):
+        items = []
+        for acc, tag, value, end, qtrs in row:
+            labels = captions.get((acc, tag), set())
+            # net only when every face caption of the element in that filing nets the two sides
+            items.append(
+                {
+                    "acc": acc,
+                    "tag": tag,
+                    "value": value,
+                    "end": end,
+                    "qtrs": qtrs,
+                    "captions": sorted(labels),
+                    "net": bool(labels) and all(map(capex_net_of_disposals, labels)),
+                }
+            )
+        if any(x["net"] for x in items):
+            out[i] = items
+    return out
+
+
+def _printed_lines(conn, accessions: list[str]) -> dict[str, list[tuple]]:
+    """accession -> every printed statement line with its undimensioned USD values."""
+    out: dict[str, list[tuple]] = defaultdict(list)
+    for row in conn.execute(
+        """
+        select f.accession, f.fp, f.fye, l.report, l.line, l.inpth, l.stmt, t.tag, l.plabel,
+               v.id, v.value, v.ddate, v.qtrs, v.dcml, r.shortname
+          from fsn.filing f
+          join fsn.line l on l.filing_id = f.id
+          join fsn.tag t on t.id = l.tag_id
+          join fsn.value v on v.filing_id = f.id and v.tag_id = l.tag_id and v.dim_id = 0 and v.iprx = 0
+                          and coalesce(v.coreg, '') = '' and v.value is not null and v.uom = 'USD'
+          left join fsn.report r on r.filing_id = f.id and r.report = l.report
+         where f.accession = any(%s)
+        """,
+        (accessions,),
+    ).fetchall():
+        out[row[0]].append(row[1:])
+    return out
+
+
+def _gross_of(item: dict, lines: list[tuple]) -> tuple[Decimal, str, int | None] | None:
+    """The gross purchases behind one combined line of one filing and period: (amount, how, value id of a printed gross
+    figure). how: 'printed' (the filing states purchases), 'caption' or 'note' (net outflow + printed sale proceeds).
+    None: the filing states neither, or the signs do not make sense."""
+    net = item["value"]
+    # (fp, fye, report, line, inpth, stmt, tag, plabel, value id, value, ddate, qtrs, dcml, report name)
+    now = [
+        x
+        for x in lines
+        if x[11] == item["qtrs"] and fsn_end_matches(x[10], item["end"])
+    ]
+    own = [x for x in lines if x[5] == "CF" and not x[4] and x[6] == item["tag"]]
+    face_report = min((x[2] for x in own), default=None)
+    financing = max(
+        (
+            x[3]
+            for x in lines
+            if x[2] == face_report
+            and not x[4]
+            and x[6].startswith("NetCashProvidedByUsedInFinancingActivities")
+        ),
+        default=None,
+    )
+
+    def place(x) -> str | None:
+        if x[5] == "CF" and x[4]:
+            return "apart"  # a parenthetical of the cash flow statement
+        if x[2] == face_report:
+            return "apart" if financing and x[3] > financing else "face"
+        return "apart" if _PPE_NOTE.search(x[13] or "") else None
+
+    sold: list[Decimal] = []
+    noted = {
+        x[9]
+        for x in now
+        if place(x) == "apart" and x[9] > 0 and sale_proceeds_caption(x[7])
+    }
+    fp_quarters = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
+    in_caption = None
+    calendar = (
+        own
+        and str(own[0][1] or "").startswith("12")
+        and item["end"].month % 3 == 0
+        and fp_quarters.get(own[0][0]) == item["qtrs"]
+    )
+    dcml = {x[12] for x in now if x[6] == item["tag"]}
+    if calendar and len(dcml) == 1:
+        found = {caption_sales(c, item["end"].year) for c in item["captions"]}
+        hit = found.pop() if len(found) == 1 else None
+        if hit is not None:
+            amount, unit = hit
+            if unit:
+                in_caption = amount * _UNIT[unit]
+            elif int(next(iter(dcml))) in _SCALES:
+                in_caption = amount * 10 ** -int(next(iter(dcml)))
+    if in_caption is not None:
+        sold.append(in_caption)
+    sold += noted
+    sales_seen = any(s > 0 for s in sold) or any(
+        x[9] and gain_on_sale_caption(x[7]) for x in now
+    )
+    printed = {
+        x[9]: x[8]
+        for x in now
+        if x[9] > 0
+        and x[9] >= net
+        and x[6] != item["tag"]
+        and purchase_caption(x[7])
+        and (
+            place(x) == "apart"
+            or (place(x) == "face" and x[6] in CAPEX_PURCHASE_ELEMENTS)
+        )
+        and not (x[9] == net and sales_seen)
+    }
+    if len(printed) == 1:
+        value, value_id = next(iter(printed.items()))
+        return value, "printed", value_id
+    # proceeds are added to the net only for an element whose positive value is an outflow
+    if printed or not item["tag"].startswith("Payments"):
+        return None
+    if in_caption is not None:
+        if in_caption < 0 or (noted and noted != {in_caption}):
+            return None
+        sales, how = in_caption, "caption"
+    elif len(noted) == 1:
+        sales, how = next(iter(noted)), "note"
+    else:
+        return None
+    gross = net + sales
+    return (gross, how, None) if gross > 0 and gross >= net else None
+
+
+# X272 landing ruling (coordinator, 2026-12-27): the rule merges hold-complete. A gross figure DERIVED from a net line is
+# not served until every lane can derive it (the FY resolver and the quarter lane only hold); until then this is off and
+# such a cell holds. A gross purchases figure the filing itself prints is not a derivation and is not affected.
+CAPEX_NET_SERVE_DERIVED = False
+
+
+def capex_net_verdicts(
+    conn: psycopg.Connection, cells: list[dict], periods: dict
+) -> dict[int, tuple[str, dict | None, str]]:
+    """X272. cell index -> (why, replacement, how) for capex cells with a source line that nets property sales against
+    purchases. how: 'printed' | 'caption' | 'note' (replacement holds the fields to serve) or 'held' (None).
+    A derived quarter is rebuilt from EVERY input filing of its subtraction, each with its own period's figures.
+    A cell whose filing is not in the FSN store, or whose caption is not the filing's printed one, is left alone."""
+    hit = _net_sources(conn, cells, periods)
+    if not hit:
+        return {}
+    lines = _printed_lines(
+        conn, sorted({x["acc"] for row in hit.values() for x in row if x["net"]})
+    )
+    out: dict[int, tuple[str, dict | None, str]] = {}
+    for i, items in hit.items():
+        cell = cells[i]
+        start, end, _ = periods[cell["period_id"]]
+        net_item = next(x for x in items if x["net"])
+        why = (
+            f"the cash flow line of {net_item['acc']} reads '{net_item['captions'][0]}'"
+        )
+        out[i] = (why, None, "held")
+        signs = [1]
+        if len(items) == 2:  # a quarter by subtraction: the later year-to-date first
+            items = sorted(items, key=lambda x: x["end"], reverse=True)
+            big, small = items
+            if not (
+                _quarters_of(start, end) == 1
+                and fsn_end_matches(big["end"], end)
+                and start is not None
+                and fsn_end_matches(small["end"], start - timedelta(days=1))
+                and big["qtrs"] == small["qtrs"] + 1
+            ):
+                continue
+            signs = [1, -1]
+        elif len(items) != 1:  # a sum that holds a net line is never rebuilt here
+            continue
+        # the other input of a quarter needs a printed caption too, or it is not known to be gross
+        if any(not x["net"] and not x["captions"] for x in items):
+            continue
+        found = [
+            _gross_of(x, lines[x["acc"]])
+            if x["net"]
+            else (x["value"], "as_printed", None)
+            for x in items
+        ]
+        parts = [p for p in found if p is not None]
+        if len(parts) != len(items):
+            continue
+        gross = sum((s * p[0] for s, p in zip(signs, parts)), Decimal(0))
+        net = sum((s * x["value"] for s, x in zip(signs, items)), Decimal(0))
+        if cell.get("value") not in (net, gross) or gross <= 0 or gross < net:
+            continue
+        hows = {p[1] for p in parts}
+        how = (
+            "note" if "note" in hows else "caption" if "caption" in hows else "printed"
+        )
+        note = "gross purchases: " + "; ".join(
+            f"{x['acc']} {p[1]} {p[0]} (net line {x['value']}, '{(x['captions'] or [''])[0]}')"
+            for x, p in zip(items, parts)
+        )
+        if how == "printed" and len(items) == 1:  # a printed figure, cited itself
+            fields = {
+                "value_source": "fsn_xbrl",
+                "source_fact_ids": [],
+                "source_value_ids": [parts[0][2]],
+            }
+        else:  # derived: the net lines stay the cited sources
+            fields = {
+                "value_source": "derived_quarter"
+                if len(items) == 2
+                else "derived_not_printed"
+            }
+        if fields["value_source"] != "fsn_xbrl" and not CAPEX_NET_SERVE_DERIVED:
+            continue  # stays held
+        out[i] = (why, {"value": gross, "serve_note": note, **fields}, how)
+    return out
+
+
 def apply_print_gates(
     conn: psycopg.Connection,
     company_id: int,
@@ -415,6 +704,20 @@ def apply_print_gates(
                 source_fact_ids=[],
                 source_value_ids=ids,
             )
+    capex = [i for i, n in enumerate(base) if n in CAPEX_CONCEPTS]
+    for k, (why, replacement, how) in capex_net_verdicts(
+        conn, [cells[i] for i in capex], periods
+    ).items():
+        if replacement:  # gross purchases, printed or derived from printed sales
+            # the write path runs the gates twice: a cell already rewritten is not counted again
+            if not str(cells[capex[k]].get("serve_note")).startswith(
+                "gross purchases:"
+            ):
+                stats[f"capex_net_{how}"] = stats.get(f"capex_net_{how}", 0) + 1
+            cells[capex[k]].update(replacement)
+        else:
+            refused[capex[k]] = (CAPEX_NET_OF_DISPOSALS, why)
+            stats["capex_net_held"] = stats.get("capex_net_held", 0) + 1
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
         for i, n in enumerate(base)

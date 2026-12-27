@@ -567,9 +567,32 @@ class BadgeUndecided(RegistryError):
 
 # X218 (Dhairya ruling 2026-12-25): other_income_expense_net. A step only its own flag names (like the split step), and the
 # combined step's earlier label, which committed resolver rows and reviewed filing reads still carry.
+REPO_NET_PREFIX = "derived:printed_debt_lines-repurchase_agreements"
 INTEREST_SPLIT_BADGE = "derived:pretax−OI+IE−II (interest income split per note)"
 COMBINED_INTEREST_BADGE = "combined:includes interest income"
-BADGE_ALIASES = {"combined:interest income": COMBINED_INTEREST_BADGE}
+# X253 (Dhairya 2026-12-26): other income beside an interest_income cell of its own
+EXCLUDES_INTEREST_BADGE = "perimeter:excludes interest income"
+EQUITY_METHOD_BADGE = "perimeter:includes equity-method income"
+# a cell carries one badge: the two perimeter facts together are one badge (Dhairya 2026-12-26)
+EXCLUDES_INTEREST_EQUITY_BADGE = (
+    "perimeter:excludes interest income; includes equity-method income"
+)
+# flags are ';'-joined, so the resolver writes this form and BADGE_ALIASES gives the badge
+EXCLUDES_INTEREST_EQUITY_FLAG = (
+    "perimeter:excludes interest income, includes equity-method income"
+)
+COMBINED_INTEREST_EQUITY_BADGE = (
+    "combined:includes interest income and equity-method income"
+)
+PERIMETER_FLAG_BADGES = (
+    EXCLUDES_INTEREST_EQUITY_BADGE,
+    EXCLUDES_INTEREST_BADGE,
+    EQUITY_METHOD_BADGE,
+)
+BADGE_ALIASES = {
+    "combined:interest income": COMBINED_INTEREST_BADGE,
+    EXCLUDES_INTEREST_EQUITY_FLAG: EXCLUDES_INTEREST_EQUITY_BADGE,
+}
 # Resolver flags that name the derivation of a derived_not_printed row (RESOLVER-OUTPUT-FORMAT.md, "Derived pairs
 # served directly") -> the data_points.csv badge of that step.
 DERIVED_FLAG_BADGES = {
@@ -746,6 +769,7 @@ def badge_for(
         if b.startswith("derived:")
         and not b.startswith(SPLIT_STEP_PREFIX)
         and b != INTEREST_SPLIT_BADGE
+        and not b.startswith(REPO_NET_PREFIX)
     ]
     where = f"{dp}/{sector} {decision} {sorted(flags)}"
     # the resolver names the step it took (resolver .89: flag `derived:<formula>` from this file's badges, e.g. opex
@@ -757,6 +781,15 @@ def badge_for(
     # a reader's badge label may carry a trailing note ('derived:<formula> (registry fallback 4; ...' cut at its first ';'): the
     # flag names the registry step it starts with (PM other_income_expense_net FY2015)
     flags = {_step_of(BADGE_ALIASES.get(f, f), d.badges) for f in flags}
+    netted = [f for f in flags if dp == "total_debt" and f.startswith(REPO_NET_PREFIX)]
+    if netted:
+        # X270: repos itemized inside a face borrowings line are taken out; the one badge says so, and names any perimeter
+        taken_out = (
+            netted[0].replace("%3B", ";").replace("%2C", ",").replace("%25", "%")
+        )
+        if len(netted) != 1 or not badge_matches(taken_out, d.badges):
+            raise BadgeUndecided(f"{where}: the repo-netting flag names no step")
+        return taken_out
     perimeter = [
         "perimeter:"
         + f[len("perimeter:") :]
@@ -780,9 +813,23 @@ def badge_for(
                 f"{where}: split-rebased count has no {SPLIT_STEP_PREFIX}...) step or names no ratio and split filing"
             )
         return b
+    # a perimeter badge is never inferred: only the resolver's own flag names it (X253)
+    for badge in PERIMETER_FLAG_BADGES:
+        if badge in flags and badge in d.badges:
+            return badge
     stepped = [
         f for f in flags if f.startswith(("derived:", "as_printed:")) and f in d.badges
     ]
+    # X253: interest inside other income is named on a summed row too, never only on a single printed line
+    if (
+        dp == "other_income_expense_net"
+        and decision in ("component_sum", "mapped")
+        # the resolver's own badge flag, not the legacy 'combined:interest income' alias, which also sits on split rows
+        and not stepped
+    ):
+        for badge in (COMBINED_INTEREST_EQUITY_BADGE, COMBINED_INTEREST_BADGE):
+            if badge in resolver_flags(resolver_row) and badge in d.badges:
+                return badge
     if (
         decision in ("component_sum", "derived_not_printed", "mapped")
         and len(stepped) == 1
@@ -884,7 +931,14 @@ def badge_for(
         cands = ["as_printed"] if "as_printed" in d.badges else []
     elif decision == "combined":
         label = printed_label(resolver_row)
-        cands = list(dict.fromkeys(b for b in d.badges if b.startswith("combined:")))
+        # the interest + equity-method pair is taken only by its own flag (above), never as a generic combined step
+        cands = list(
+            dict.fromkeys(
+                b
+                for b in d.badges
+                if b.startswith("combined:") and b != COMBINED_INTEREST_EQUITY_BADGE
+            )
+        )
         if len(cands) > 1:
             low = label.lower()
             cands = [

@@ -41,7 +41,10 @@ def test_x241_a_net_line_alone_that_names_no_asset_is_open_with_the_reason():
 def test_x241_negative_lines_that_name_an_asset_are_unchanged():
     assert capex((PPE, 30, 'Capital expenditures'))['value'] == D(30)
     assert capex((PPE, 30, 'Capital expenditures'), (NET, 4, 'Purchases of equipment, net'))['value'] == D(34)
-    assert capex((NET, 9, 'Capital expenditures, net of dispositions'))['value'] == D(9)
+    assert capex((NET, 9, 'Capital expenditures, net'))['value'] == D(9)
+    # X272 (2026-12-27) supersedes the earlier expectation here: a line netting disposals against purchases is never capex
+    held = capex((NET, 9, 'Capital expenditures, net of dispositions'))
+    assert held['value'] is None and held['flags'] == 'capex_net_of_disposals'
     # the label test is for the net element only: a PP&E element with a bare label stays
     assert capex((PPE, 12, 'Additions'))['value'] == D(12)
 

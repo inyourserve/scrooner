@@ -8,7 +8,7 @@ keeping the resolve_all row when the family has no decisive evidence. Rulings (D
   comprehensive_income: parent ComprehensiveIncomeNetOfTax; a figure including NCI is a point reason (ci_incl_nci).
   D&A including accretion or impairment is combined. Amortization = intangible amortization only (capitalized software out, S5/TXN).
   interest_expense gross; a net line is combined, note-only InterestExpenseDebt takes the NOTE role."""
-import re, sys, os, collections
+import csv, re, sys, os, collections
 from decimal import Decimal as D
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from resolve import parse, face, children, tol, note_facts
@@ -45,6 +45,33 @@ def _cr():
     return cell_rules
 
 
+# X253: the cost of interest as incurred, and the part of it capitalized, are components of interest expense and never other income
+INTEREST_COST_NAME = re.compile(r'(Interest(Costs?|Expense)?\w*?(Incurred|Capitali[sz])|Capitali[sz]ed\w*?Interest|BorrowedFunds\w*Construction)')
+NOT_BORROWING = re.compile(r'(Noncontrolling|Minority|Equity|Mineral)Interest|Interest\w{0,12}Income')
+_ELEMENTS = None
+
+
+def element_shape(tag):
+    """(balance, period_type) of a us-gaap element (taxonomy/elements.csv), or None for a filer extension."""
+    global _ELEMENTS
+    if _ELEMENTS is None:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'taxonomy', 'elements.csv')) as fh:
+            _ELEMENTS = {r['name']: (r['balance'], r['period_type']) for r in csv.DictReader(fh)}
+    return _ELEMENTS.get(tag)
+
+
+def interest_cost_element(tag):
+    """'IE' (interest incurred), 'IEcap' (capitalized interest) or None, from the element: a monetary duration element
+    (debit or credit) named for borrowing cost. The balance does not tell incurred from capitalized (the taxonomy marks
+    InterestCostsCapitalized debit), so the element's own name does."""
+    t = tag.split('[')[0]
+    if not INTEREST_COST_NAME.search(t) or NOT_BORROWING.search(t): return None
+    shape = element_shape(t)
+    if shape is not None and (shape[1] != 'duration' or not shape[0]): return None
+    if re.search(r'NetOf\w*Capitali|Incurred(?!Capitali)', t) and 'IncurredCapitali' not in t: return 'IE'
+    return 'IEcap' if re.search(r'Capitali|BorrowedFunds', t) else 'IE'
+
+
 def kind(l):
     t, lb = l['tag'], l['lb'] or ''
     if t.startswith('InterestCostsCapitalized') or re.search(r'(?i)^(less:? )?(capitalized interest|interest capitalized)', lb): return 'IEcap'  # SCCO: an offset to gross interest; neither other income nor gross IE
@@ -52,6 +79,9 @@ def kind(l):
     # mixed line; the element name alone never makes it mixed (it would pull the band down to the labelled other line, dropping
     # 'Loss on extinguishment of debt')
     if t in ('InterestAndOtherIncome', 'InterestAndOtherNet') and re.match(r'(?i)^(total )?interest income\s*$', lb.strip()): return 'II'
+    # X253 (KNTK FY2020 'Income from equity method interests, net' 58,739 read as net interest by its label and dropped): an
+    # equity-method line is other income; 'interests' there are ownership interests
+    if (t.startswith('IncomeLossFromEquityMethodInvestments') or re.search(r'(?i)equity[- ]method (interests|investments|investees)', lb)) and not re.search(r'(?i)interest (income|expense)', lb): return 'other'
     if MIXED_LB.search(lb) or t in ('InterestAndOtherIncome', 'InterestAndOtherNet', 'InterestAndOtherFinancialCharges', 'InterestAndOtherIncomeExpenseNet'): return 'mixed'
     if DEBT_NET_LB.search(lb.strip()) or NETINT_LB.search(lb) or (NET_TAG.match(t) and not IE_LB.search(lb) and not II_LB.search(lb)): return 'netint'
     # X147 (approver FAIL ETS FY2025, b742be713): a NET interest element whose label names both income and expense ('Interest
@@ -61,6 +91,9 @@ def kind(l):
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
     if IE_LB.search(lb) or IE_TAG.match(t): return 'IE'
     if re.search(r'(?i)\b(and|&)\s+other', lb) or t in ('OtherNonoperatingIncomeExpense', 'NonoperatingIncomeExpense', 'OtherNonoperatingIncome'): return 'other'
+    # X253 (WMB FY2021 'Interest incurred' served inside other income, -569 where the face prints 621): a line on a borrowing-cost
+    # element that no label test claimed is never other income. It is not fed to interest_expense either (gross vs net of capitalization)
+    if interest_cost_element(t): return 'IEcost'
     if II_LB.search(lb) or II_TAG.match(t):
         # Dhairya ruling 2026-12-25 (doc 02; AP FY2016, GCMG): only a line whose label says interest is interest; 'Investment-related
         # income' stays inside the other-income band (cell_rules.names_interest)
@@ -189,7 +222,13 @@ def resolve_band(L, arcs, notes, acc=None):
     b = band(L, arcs)
     if b is None: return out
     oi, pt, keep, dropped = b
-    ks = [(kind(l), l) for l in keep]
+    # X253 (PNW: borrowed-funds AFUDC on ...ConstructionAdditions, a calc child of InterestExpense): what the filer's calc adds
+    # into an interest-expense line is part of interest expense, whatever its element is named
+    under, todo = set(), [l['tag'] for l in keep + dropped if IE_TAG.match(l['tag']) and kind(l) == 'IE']
+    while todo:
+        for c, _ in (c for grp in arcs.get(todo.pop(), {}).values() for c in grp):
+            if c not in under: under.add(c); todo.append(c)
+    ks = [('IEcost' if kind(l) == 'other' and l['tag'] in under else kind(l), l) for l in keep]
     ie = [l for k, l in ks if k == 'IE']; ii = [l for k, l in ks if k == 'II']; mx = [l for k, l in ks if k == 'mixed']
     nt = [l for k, l in ks if k == 'netint']; ot = [l for k, l in ks if k == 'other']
     inv = [l for k, l in ks if k == 'other' and (II_LB.search(l['lb'] or '') or II_TAG.match(l['tag']))]   # investment income without 'interest' (ruling 2026-12-25)
@@ -229,7 +268,12 @@ def resolve_band(L, arcs, notes, acc=None):
             # WHR FY2021 'Interest and sundry (income) expense', SHAK FY2017 'Other income, net' (InvestmentIncomeInterest 77): the one
             # line holds interest income -> the registry's combined step (cell_rules.band_line_holds_interest; population audit 2026-12-21)
             inote = next((notes.get((t, 4)) for t in II_NOTE if notes.get((t, 4)) is not None), None)
-            if _cr().band_line_holds_interest(lines_used[0]['lb'], inote, False):
+            # X253 (RPT FY2019): interest printed on a line of its own anywhere on the statement is not inside this line,
+            # whatever note fact of interest the filing also tags (accretion inside that line)
+            own_line = any(l['val'] is not None and l['tag'] != lines_used[0]['tag']
+                           and l['tag'].startswith(('InterestIncome', 'InterestAndDividendIncome', 'InvestmentIncomeInterest', 'InterestAndFeeIncome'))
+                           for l in face(L, 'IS'))
+            if _cr().band_line_holds_interest(lines_used[0]['lb'], inote, own_line):
                 hold = ';' + _cr().COMBINED_INTEREST_BADGE
                 why += f"; '{lines_used[0]['lb']}' holds interest income" + (f" (the filing reports interest income {inote} on no face line of its own)" if inote and not _cr().names_interest(lines_used[0]['lb']) else '')
         out['other_income_expense_net'] = mk('other_income_expense_net', status, lines_used, why,
