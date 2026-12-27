@@ -1755,6 +1755,10 @@ def test_x274_a_difference_from_a_superseded_fiscal_year_is_held():
     assert derived_vintage._x274(own, start, end, D(-208752), None) == (D(-208752), None)
     assert derived_vintage._x274(facts, start, end, D(-208752), None) == (None, 'cash_roll_tie_miss')
 
+    # VIVC: a change of fiscal year by the same company states the same cash at the period's end; nothing is held
+    same_cash = facts[:-3] + _col(new_year, end, 5, [(_INCL_R, 1)], 33197, 33198)
+    assert derived_vintage._x274(same_cash, start, end, D(-208752), None) == (D(-208752), None)
+
 
 def test_x274_the_latest_columns_own_sections_serve_where_its_printed_line_is_not_the_change():
     """GLTK Q1 2022: the line is the change before FX; sections plus FX are exactly the change in cash."""
@@ -1845,3 +1849,11 @@ def test_x274_statement_lines_only_rescue_a_held_cell_never_move_a_tied_one():
     stated = [_row(derived_vintage.STATEMENT_CASH, day, day, v) for day, v in ((o, 500), (end, 517))]
     assert _x274_of(facts, y, end, 10) == (D(10), None)
     assert _x274_of(facts + stated, y, end, 10) == (D(10), None)
+
+
+def test_x274_a_later_annual_filing_on_another_first_day_does_not_hold_the_quarterly_filings_own_calendar():
+    """VIVC Q2 2023: the 10-Q that states the quarter counts from 1 January; a later 10-K counts from 1 July."""
+    y, cut, start, end = date(2023, 1, 1), date(2023, 3, 31), date(2023, 4, 1), date(2023, 6, 30)
+    facts = _col(y, cut, 1, [(_INCL_R, 171814)], 163439, 335253) + _col(y, end, 2, [(_INCL_R, 793047)], 163439, 956486)
+    facts += _col(start, end, 2, [(TOT['cfo'], 1496630)]) + _col(date(2022, 7, 1), end, 5, [(_INCL_R, 836046)], 63521, 899567)
+    assert derived_vintage._x274(facts, start, end, None, 'net_change_does_not_tie_cash_roll') == (D(621233), None)

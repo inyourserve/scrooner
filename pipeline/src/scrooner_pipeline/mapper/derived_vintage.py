@@ -1651,12 +1651,33 @@ class _Cash:
         if len(by_start) < 2:
             return False
         newest = max(by_start, key=by_start.__getitem__)
+        if own:  # the calendar of the filing that last states the period itself (VIVC's 10-Q beside a later 10-K)
+            quarter = max(own, key=self.filed.__getitem__)
+            stated = [s for s in by_start if quarter in self.columns[(s, end)]]
+            newest = min(stated, default=newest)
 
         def same(s: date) -> bool:  # a 52/53-week year's first day moves by some days
             return abs((s - newest).days) <= 20
 
         older = self.pair_values(start, end, lambda s: not same(s))
-        return value in older and value not in self.pair_values(start, end, same)
+        if value not in older or value in self.pair_values(start, end, same):
+            return False
+        # the same entity under two calendars states the same cash at the period's end (VIVC); a predecessor does not
+        new_cash = [
+            v
+            for (s, e), filings in self.columns.items()
+            if e == end and same(s)
+            for f in filings
+            for t, (v, _) in self.balances.get((f, end), {}).items()
+            if t in CASH_BALANCE_TAGS
+        ]
+        old_cash = [
+            p.closing
+            for s, e in self.columns
+            if e == end and s < start and not same(s)
+            for p in self.parts(s, end)
+        ]
+        return bool(new_cash) and not set(new_cash) & set(old_cash)
 
     def pair_values(self, start: date, end: date, of) -> set[Decimal]:
         return {
