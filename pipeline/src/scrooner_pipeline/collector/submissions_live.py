@@ -138,9 +138,8 @@ def refetch_missing_submissions(
     ):
 
         def get(url: str) -> bytes:
-            stats["requests"] += (
-                1  # counted before the call: a failed request spends the cap too
-            )
+            # counted before the call: a failed request spends the cap too
+            stats["requests"] += 1
             return sec.get(url).content
 
         for cik, accessions in candidates:
