@@ -832,7 +832,7 @@ def test_verify_5_lease_controls(name, end, total):
     'Current asset retirement obligations 1 Note G', 'Performance bonds and guaranty fund contributions', 'Capital in excess of par value',
     'Retained earnings', 'Accumulated other comprehensive loss', 'Nonrecourse Financial Liabilities of Special Purpose Entities (Note 12)',
     'Deferred tax liabilities', 'Reserve for lending-related commitments', 'Fuel card obligation', 'Amounts due banks', 'Current maturities',
-    'New market tax credit obligation (a)', 'Collateralized financings',
+    'New market tax credit obligation (a)', 'Collateralized financings', 'Debt restructuring fees',
 ])
 def test_a_machine_caption_without_borrowing_words_is_unread(caption):
     assert not total_debt.machine_usable(caption)
@@ -868,3 +868,13 @@ def test_an_unknown_caption_or_another_rows_figure_holds_nothing(monkeypatch, ca
 def test_a_machine_borrowing_caption_on_an_unclaimed_line_holds(monkeypatch):
     r = _with_machine_row(monkeypatch, 'IP15', 'OtherLiabilitiesNoncurrent', 'Rate Reduction Bonds', '449')
     assert r['value'] == '' and 'unclaimed_borrowing_caption: Rate Reduction Bonds' in r['flags'], (r['value'], r['flags'])
+
+
+def test_a_line_already_counted_from_the_note_is_not_unclaimed(monkeypatch):
+    end = FX['BJ20']['p']
+    before = _columns('BJ20')[end]
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, (FX['BJ20']['a'], 'LongTermDebtCurrent'),
+                        [dict(printed_caption='Current portion of long-term debt', header='', row='0:0',
+                              face_row='Current portion of long-term debt | 343,377 | 254,377', machine=True)])
+    r = _columns('BJ20')[end]
+    assert before['value'] and r['value'] == before['value'], (before['value'], r['value'], r['flags'])
