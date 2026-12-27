@@ -441,26 +441,44 @@ def _cash_facts(conn: psycopg.Connection, company_id: int) -> list[tuple]:
         # one read for all the filings: the elements each cash-flow statement presents (no row: not loaded)
         cur.execute(
             """
-            select x.accession, array_agg(distinct t.tag) filter (where not l.inpth)
+            select x.accession, array_agg(distinct t.tag) filter (where not l.inpth),
+                   array_agg(distinct t.tag) filter (where not l.inpth and t.tag = any(%s)
+                       and exists (select 1 from fsn.line b join fsn.tag bt on bt.id = b.tag_id
+                                   where b.filing_id = l.filing_id and b.stmt = 'CF' and b.report = l.report
+                                     and not b.inpth and b.line > l.line and bt.tag like %s)
+                       and not exists (select 1 from fsn.line a join fsn.tag at on at.id = a.tag_id
+                                       where a.filing_id = l.filing_id and a.stmt = 'CF' and a.report = l.report
+                                         and not a.inpth and a.line < l.line and at.tag like %s))
             from fsn.filing x
             join fsn.line l on l.filing_id = x.id and l.stmt = 'CF'
             join fsn.tag t on t.id = l.tag_id
             where x.accession = any(%s)
             group by x.accession
             """,
-            (sorted({row[6] for row in found}),),
+            (
+                list(derived_vintage.NET_CHANGE_TAGS),
+                f"{derived_vintage.FX_PREFIX}%",
+                f"{derived_vintage.FX_PREFIX}%",
+                sorted({row[6] for row in found}),
+            ),
         )
-        face = {acc: set(tags or ()) for acc, tags in cur.fetchall()}
+        face, below = {}, {}
+        for acc, tags, above_fx in cur.fetchall():
+            face[acc], below[acc] = set(tags or ()), set(above_fx or ())
     rows = [
         (*row[:6], row[0] in face[row[6]] if row[6] in face else None, *row[7:])
         for row in found
     ]
     served = {(r[1], r[2], r[4]) for r in rows if r[11]}
-    return [
+    out = derived_vintage.CashFacts(
         r[:9] if r[11] else (*r[:3], None, r[4], False, *r[6:9])
         for r in rows
         if r[11] or (r[1], r[2], r[4]) not in served
-    ]
+    )
+    out.fx_below = frozenset(
+        (row[4], row[0]) for row in found if row[0] in below.get(row[6], ())
+    )
+    return out
 
 
 def _year_values(facts: dict, inputs: list, end) -> dict[str, Decimal]:

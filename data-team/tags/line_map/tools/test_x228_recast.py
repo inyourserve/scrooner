@@ -1068,6 +1068,24 @@ def test_an_excluding_element_that_is_the_sections_plus_fx_includes_fx():
     assert _gate(lines, 65833000, 108640000, 42808000) == (D(42807000), None)
 
 
+@pytest.mark.parametrize('below,want', [
+    # APOG FY2020, 0000006845-22-000010 R6 (thousands): the including-tagged (14,290) is the sections and stands above
+    # the FX line 1; cash 29,241 to 14,952
+    (True, -14289000),
+    # KD / SERV layout: the FX line stands above the net change, which includes it; the printed figure is served
+    (False, -14290000),
+])
+def test_an_including_element_printed_above_the_fx_line_is_before_fx(below, want):
+    y, end, o = date(2019, 3, 3), date(2020, 2, 29), date(2019, 3, 2)
+    row = lambda t, s, e, v: (t, s, e, D(v), 2, True, True, True, 2)
+    facts = derived_vintage.CashFacts([row(_INCL_R, y, end, -14290000), row(_FX_R, y, end, 1000), row(_BAL, o, o, 29241000),
+                                       row(_BAL, end, end, 14952000), row(TOT['cfo'], y, end, 107262000),
+                                       row(TOT['cash_flow_investing'], y, end, -47038000),
+                                       row(TOT['cash_flow_financing'], y, end, -74514000)])
+    facts.fx_below = frozenset({(2, _INCL_R)} if below else ())
+    assert derived_vintage.net_change(end, y, D(-14290000), derived_vintage.Source(), facts, 'FY') == (D(want), None)
+
+
 def test_sections_plus_fx_does_not_move_the_fx_into_a_line_that_does_not_tie_the_roll():
     """A before-FX line (99) that is the sections (100) plus FX (1) by rounding only: the roll is (98), line plus FX."""
     lines = [(_EXCL_R, 99000000), (_FX_R, -1000000), (TOT['cfo'], 100000000), (TOT['cash_flow_investing'], 0),

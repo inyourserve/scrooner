@@ -21,7 +21,8 @@ when it equals ending less beginning cash. A printed figure that includes FX (or
 figure) comes first when it ties exactly, then within one unit of the column's precision; only when no printed figure
 ties at all a built-up one (the line plus an FX figure) that ties exactly. A line before FX beside a nonzero FX figure is
 never the change: line plus FX is, within one unit (the line alone only when it ties exactly and no sum with FX ties).
-The excluding-FX element is such a line, and the generic element when it equals its column's sections, unless the
+The excluding-FX element is such a line, and the generic element when it equals its column's sections (or an including-FX
+one that does, presented above the FX line and missing the roll), unless the
 line is the sections plus the FX figure and ties the roll (filer's element wrong). A sum of sections
 is built up: exact only.
 One element holding several figures in one column (same filing, period): the figure a resolver face line states, else the
@@ -234,6 +235,13 @@ AMBIGUOUS_CODE = "ambiguous_element_values"
 Column = dict[str, tuple[Decimal | None, bool, bool | None]]
 
 
+class CashFacts(list):
+    """The fact rows of net_change_gated, with what only the statement's face says: fx_below, the (filing, element) of a
+    net-change line that the FX line is presented below (so the line stands before FX on that statement)."""
+
+    fx_below: frozenset[tuple[int, str]] = frozenset()
+
+
 class ColumnPrint(NamedTuple):
     line: str
     value: (
@@ -348,14 +356,20 @@ class Proof(NamedTuple):
 
 
 def _proofs(
-    column: Column, rolls: list[Decimal], face: bool, balances: list[Decimal]
+    column: Column,
+    rolls: list[Decimal],
+    face: bool,
+    balances: list[Decimal],
+    fx_below: frozenset[str] = frozenset(),
 ) -> list[Proof]:
     """Every reading of one column that equals ending less beginning cash. net_change_in_cash includes FX. A line that
     includes FX (or a column without an FX figure): the printed figure within rounding, else that figure plus an FX
     figure (one element, or all of them: continuing and discontinued) exactly. A line before FX beside a nonzero FX
     figure (the excluding-FX element; the generic element when it equals the column's sections): the line plus the FX
     figure, within rounding; the line stands alone only when it ties exactly and no sum with FX ties, so the FX is
-    already inside it. A line that equals the sections plus the FX figure and ties the roll includes FX."""
+    already inside it. A line that equals the sections plus the FX figure and ties the roll includes FX. fx_below: elements
+    whose line the statement presents above the FX line; one that equals the sections and misses the roll is before FX
+    too, whatever its element says."""
     fx = [v for t, (v, _, _) in sorted(column.items()) if t.startswith(FX_PREFIX) and v]
     if len(fx) > 1:
         fx.append(sum(fx, Decimal(0)))
@@ -388,10 +402,15 @@ def _proofs(
             and line - sections in fx
             and line in rolls
         )
+        # the sections, printed above the FX line: before FX (APOG tags such a line including-FX)
+        above_fx = tag in fx_below and line not in rolls
         before_fx = (
             bool(fx)
             and not holds_fx
-            and (tag in EXCLUDING_FX_TAGS or (tag == _CASH and line == sections))
+            and (
+                tag in EXCLUDING_FX_TAGS
+                or (line == sections and (tag == _CASH or above_fx))
+            )
         )
         summed_fx = [
             p
@@ -439,7 +458,10 @@ def net_change_gated(
     margins: receives the distance from the cash roll of a figure served within rounding. (value, badge) for start..end from the filings' facts. value None: a printed line exists that cannot be used,
     and the second element is the hold code. facts: (tag, start, end, value, filing, is_authoritative, on_face,
     is_annual_filing, filed); on_face None: the filing's cash-flow statement is not loaded. A period that is not printed
-    is the difference of two printed year-to-date figures."""
+    is the difference of two printed year-to-date figures. facts may be CashFacts, with fx_below."""
+    fx_below: dict[int, set[str]] = {}
+    for f, tag in getattr(facts, "fx_below", ()):
+        fx_below.setdefault(f, set()).add(tag)
     filed: dict[int, tuple] = {row[4]: (row[8], row[4]) for row in facts}
     stated: dict[tuple[str, date], dict[int, dict[Decimal, bool]]] = {}
     for tag, _, e, v, f, _, face, *_ in facts:
@@ -508,8 +530,9 @@ def net_change_gated(
             for day in (e, *(s - timedelta(days=back) for back in (1, 0, 2, 3)))
             for v, _ in balances.get((f, day), {}).values()
         ]
-        return _proofs(column, face, True, stated) + _proofs(
-            column, every, False, stated
+        below = frozenset(fx_below.get(f, ()))
+        return _proofs(column, face, True, stated, below) + _proofs(
+            column, every, False, stated, below
         )
 
     def proven(s: date, e: date, order: list[int]) -> Printed | None:
