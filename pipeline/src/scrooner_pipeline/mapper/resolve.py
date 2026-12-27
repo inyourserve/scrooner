@@ -29,7 +29,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper import company_tag_map, print_gates
+from scrooner_pipeline.mapper import cell_rules, company_tag_map, print_gates
 
 logger = structlog.get_logger()
 
@@ -85,15 +85,16 @@ def _load_facts(
 ) -> list[tuple]:
     """(concept_id, period_id, value, fact_id) for every authoritative fact
     this company has under a mapped concept -- unmapped concepts never
-    enter the picture at all."""
+    enter the picture at all. A foreign-currency column beside a reporting-currency one is left out (X269)."""
+    foreign = cell_rules.foreign_column_ids(conn, [company_id])
     with conn.cursor() as cur:
         cur.execute(
             """
             select concept_id, period_id, value, id
             from core.fact
-            where company_id = %s and is_authoritative and concept_id = any(%s)
+            where company_id = %s and is_authoritative and concept_id = any(%s) and id <> all(%s::bigint[])
             """,
-            (company_id, list(mapped_concept_ids)),
+            (company_id, list(mapped_concept_ids), foreign),
         )
         return cur.fetchall()
 

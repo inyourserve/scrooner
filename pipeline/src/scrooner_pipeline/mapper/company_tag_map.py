@@ -263,6 +263,11 @@ def _load_fact_vintages(
     out: dict[tuple[str | None, str | None], dict[int, list[Fact]]] = defaultdict(dict)
     if not tags:
         return out
+    from scrooner_pipeline.mapper import cell_rules as _cr
+
+    foreign = _cr.foreign_column_ids(
+        conn, [company_id]
+    )  # X269: never a foreign column beside the reporting one
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -281,7 +286,7 @@ def _load_fact_vintages(
                 join core.concept c on c.id = f.concept_id
                 join core.period p on p.id = f.period_id
                 join core.filing fl on fl.id = f.filing_id
-                where f.company_id = %s
+                where f.company_id = %s and f.id <> all(%s::bigint[])
                   -- the authoritative copy; for vintages also every other filing's copy of the SAME value (the
                   -- same number as printed in that filing: a sum can then take all parts from one filing)
                   and (f.is_authoritative or (not %s and exists (
@@ -306,6 +311,7 @@ def _load_fact_vintages(
             (
                 company_id,
                 company_id,
+                foreign,
                 latest_only,
                 sorted({t for _, t in tags if t is not None}),
                 latest_only,
@@ -359,7 +365,15 @@ def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
     predecessor's own core.company row whose period lies in [valid_from, valid_to], re-keyed onto THIS company's
     core.period by (start, end, type). A predecessor CIK without a core.company row has no facts in core.fact to
     read (its history needs ingestion first); nothing is invented for it. Latest filing wins on a clash."""
+    from scrooner_pipeline.mapper import cell_rules as _cr
+
     with conn.cursor() as cur:
+        cur.execute(
+            "select pc.id from core.company_history_source h join core.company pc on pc.cik = h.source_cik "
+            "where h.company_id = %s and h.relation = 'predecessor'",
+            (company_id,),
+        )
+        foreign = _cr.foreign_column_ids(conn, [r[0] for r in cur.fetchall()])
         cur.execute(
             """
             select distinct on (c.taxonomy, c.tag, sp.id)
@@ -373,7 +387,7 @@ def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
             join core.filing fl on fl.id = f.filing_id
             join core.period sp on sp.company_id = h.company_id and sp.start_date = p.start_date
                  and sp.end_date = p.end_date and sp.period_type = p.period_type
-            where h.company_id = %s and h.relation = 'predecessor'
+            where h.company_id = %s and h.relation = 'predecessor' and f.id <> all(%s::bigint[])
               and coalesce(fl.period_of_report, p.end_date) between h.valid_from and h.valid_to
               and c.tag = any(%s)
               and not exists (
@@ -382,7 +396,7 @@ def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
                     and r.role in ('co_registrant', 'quarantined'))
             order by c.taxonomy, c.tag, sp.id, fl.filing_date desc nulls last, f.filing_id desc, f.id desc
             """,
-            (company_id, sorted({t for _, t in tags if t is not None})),
+            (company_id, foreign, sorted({t for _, t in tags if t is not None})),
         )
         for (
             taxonomy,
@@ -439,6 +453,19 @@ def _load_fsn_facts(
     return out
 
 
+def _reporting_prints(conn, company_id: int, rows: list[tuple]) -> list[tuple]:
+    """X269 on the filing's own XBRL prints (tag, id, ddate, qtrs, ..., uom last): a line is (tag, ddate, qtrs)."""
+    from scrooner_pipeline.mapper import cell_rules as _cr
+
+    columns = [(i, (r[0], r[2], r[3]), r[-1]) for i, r in enumerate(rows)]
+    if len({_cr.unit_currency(u) for _, _, u in columns} - {None}) < 2:
+        return rows
+    drop = _cr.foreign_columns(
+        columns, _cr.company_currencies(conn, [company_id])[company_id]
+    )
+    return [r for i, r in enumerate(rows) if i not in drop]
+
+
 def _load_fsn_vintages(
     conn: psycopg.Connection,
     company_id: int,
@@ -458,7 +485,8 @@ def _load_fsn_vintages(
         cur.execute(
             """
             select t.tag, v.id, v.ddate, v.qtrs, v.value, f.id, f.accession, f.accepted, f.form, f.period,
-                   exists (select 1 from fsn.line l where l.filing_id = v.filing_id and l.tag_id = v.tag_id)
+                   exists (select 1 from fsn.line l where l.filing_id = v.filing_id and l.tag_id = v.tag_id),
+                   v.uom
             from fsn.value v
             join fsn.tag t on t.id = v.tag_id
             join fsn.filing f on f.id = v.filing_id
@@ -468,7 +496,7 @@ def _load_fsn_vintages(
             """,
             (company_id, custom_only, sorted(tax_of)),
         )
-        rows = cur.fetchall()
+        rows = _reporting_prints(conn, company_id, cur.fetchall())
     grouped: dict[tuple[str, int, int], list[tuple]] = defaultdict(list)
     for (
         tag,
@@ -482,6 +510,7 @@ def _load_fsn_vintages(
         form,
         fperiod,
         on_face,
+        _uom,
     ) in rows:
         match = [
             pid

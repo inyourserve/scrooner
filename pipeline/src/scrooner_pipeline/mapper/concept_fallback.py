@@ -39,6 +39,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import safe_rollback
+from scrooner_pipeline.mapper import cell_rules
 
 logger = structlog.get_logger()
 
@@ -448,6 +449,7 @@ def resolve_total_debt_components(
     for i in range(0, len(company_ids), chunk_size):
         chunk = company_ids[i : i + chunk_size]
         try:
+            foreign = cell_rules.foreign_column_ids(conn, chunk)
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -456,12 +458,12 @@ def resolve_total_debt_components(
                     from core.fact f
                     join core.concept c on c.id = f.concept_id
                     join core.period p on p.id = f.period_id
-                    where f.company_id = any(%s) and f.is_authoritative
+                    where f.company_id = any(%s) and f.is_authoritative and f.id <> all(%s::bigint[])
                       and c.taxonomy = 'us-gaap' and c.tag = any(%s)
                       and p.period_type = 'instant'
                     order by f.company_id, f.period_id, c.tag, f.id desc
                     """,
-                    (chunk, list(TOTAL_DEBT_TAGS)),
+                    (chunk, foreign, list(TOTAL_DEBT_TAGS)),
                 )
                 by_period: dict[tuple[int, int], dict] = {}
                 for company_id, period_id, tag, value, fact_id in cur.fetchall():
@@ -651,8 +653,19 @@ def resolve_all_arithmetic_fallbacks(conn: psycopg.Connection) -> dict:
 # larger (or the only one present) is the correct combination rule here --
 # unlike total_debt's two tag groups, which can be genuinely ADDITIVE
 # pieces of one total (see resolve_fallback_for_company's overlap_tag).
+def _foreign_ids_for_tags(conn: psycopg.Connection, tags: list[str]) -> list[int]:
+    """X269 for the population-wide core.fact reads: the foreign-currency columns under these tags."""
+    with conn.cursor() as cur:
+        cur.execute("select id from core.concept where tag = any(%s)", (tags,))
+        concept_ids = [r[0] for r in cur.fetchall()]
+    return cell_rules.foreign_column_ids(conn, concept_ids=concept_ids)
+
+
 def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
     resolved_id = _concept_id(conn, "depreciation_and_amortization_resolved")
+    foreign = _foreign_ids_for_tags(
+        conn, ["DepreciationAndAmortization", "DepreciationDepletionAndAmortization"]
+    )
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.canonical_fact where canonical_concept_id = %(resolved_id)s",
@@ -675,12 +688,12 @@ def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
                 from core.fact f
                 join core.concept c on c.id = f.concept_id
                 where c.tag in ('DepreciationAndAmortization', 'DepreciationDepletionAndAmortization')
-                    and f.is_authoritative = true
+                    and f.is_authoritative = true and f.id <> all(%(foreign)s::bigint[])
                 group by f.company_id, f.period_id
             ) both_tags
             where p1_value is not null or p2_value is not null
             """,
-            {"resolved_id": resolved_id},
+            {"resolved_id": resolved_id, "foreign": foreign},
         )
         cur.execute(
             "select count(*) from analytics.canonical_fact where canonical_concept_id = %(resolved_id)s",
@@ -712,6 +725,7 @@ def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
 def resolve_capex_with_software(conn: psycopg.Connection) -> int:
     capex_id = _concept_id(conn, "capex")
     resolved_id = _concept_id(conn, "capex_resolved")
+    foreign = _foreign_ids_for_tags(conn, ["PaymentsToAcquireSoftware"])
     with conn.cursor() as cur:
         cur.execute(
             "delete from analytics.canonical_fact where canonical_concept_id = %(resolved_id)s",
@@ -730,12 +744,12 @@ def resolve_capex_with_software(conn: psycopg.Connection) -> int:
                 select f.company_id, f.period_id, sum(f.value) as sw_value, array_agg(f.id) as sw_fact_ids
                 from core.fact f
                 join core.concept c on c.id = f.concept_id
-                where c.tag = 'PaymentsToAcquireSoftware' and f.is_authoritative = true
+                where c.tag = 'PaymentsToAcquireSoftware' and f.is_authoritative = true and f.id <> all(%(foreign)s::bigint[])
                 group by f.company_id, f.period_id
             ) sw on sw.company_id = cf.company_id and sw.period_id = cf.period_id
             where cf.canonical_concept_id = %(capex_id)s
             """,
-            {"resolved_id": resolved_id, "capex_id": capex_id},
+            {"resolved_id": resolved_id, "capex_id": capex_id, "foreign": foreign},
         )
         cur.execute(
             "select count(*) from analytics.canonical_fact where canonical_concept_id = %(resolved_id)s",
@@ -977,6 +991,7 @@ def resolve_balance_sheet_identity_fallback(
             (list(_BALANCE_SHEET_ADJUSTMENT_TAGS),),
         )
         adj_concept_ids = [row[0] for row in cur.fetchall()]
+        foreign = cell_rules.foreign_column_ids(conn, concept_ids=adj_concept_ids)
 
         cur.execute(
             """
@@ -988,7 +1003,7 @@ def resolve_balance_sheet_identity_fallback(
                        array_agg(f.id) as adj_fact_ids
                 from core.fact f
                 where f.concept_id = any(%(adj_concept_ids)s)
-                  and f.is_authoritative = true
+                  and f.is_authoritative = true and f.id <> all(%(foreign)s::bigint[])
                 group by f.company_id, f.period_id
             )
             select
@@ -1013,6 +1028,7 @@ def resolve_balance_sheet_identity_fallback(
                 "other_id": other_id,
                 "other_sign": other_sign,
                 "adj_concept_ids": adj_concept_ids,
+                "foreign": foreign,
             },
         )
         count = cur.rowcount
