@@ -93,8 +93,8 @@ def apply_filer_corrections(s: FilingStructure) -> None:
 
 def filing_currency(s: FilingStructure) -> str:
     """The currency the proof reads this filing in: "USD" while the USD layer is off (USD_LAYER_SERVES False: the unit-strict V1
-    proof is unchanged), else the single non-USD currency of the filing's undimensioned anchor facts (common/reporting_currency),
-    USD when the anchors carry USD, none or two currencies. One currency per filing, so a proof never mixes units."""
+    proof is unchanged), else the single non-USD currency of the filing's undimensioned anchor facts (common/reporting_currency
+    convertible_currency), USD when the anchors carry USD, none or two currencies. One currency per filing, so a proof never mixes units."""
     if not rcur.USD_LAYER_SERVES:
         return "USD"
     uoms = [
@@ -103,7 +103,7 @@ def filing_currency(s: FilingStructure) -> str:
         if tag in rcur.ANCHOR_TAGS
         for v in vs
     ]
-    return rcur.reporting_currency(uoms) or "USD"
+    return rcur.convertible_currency(uoms) or "USD"
 
 
 def load_filings(

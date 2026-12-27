@@ -23,12 +23,9 @@ def test_reporting_currency_rules():
     assert rc.reporting_currency(["CAD", "CAD"]) == "CAD"
     assert rc.reporting_currency(["CAD", "shares", "pure"]) == "CAD"
     assert rc.reporting_currency(["USD"]) is None
-    assert (
-        rc.reporting_currency(["CAD", "USD"]) is None
-    )  # a USD anchor: the normal proof decides
-    assert (
-        rc.reporting_currency(["CAD", "EUR"]) is None
-    )  # two currencies: not flagged by this rule
+    assert rc.reporting_currency(["CAD", "USD"]) == "CAD"  # a USD anchor proves nothing
+    assert rc.reporting_currency(["CAD", "EUR"]) == "CAD"  # two currencies: still not USD
+    assert rc.reporting_currency(["USN", "USD"]) is None
     assert rc.reporting_currency([]) is None
 
 
@@ -50,7 +47,8 @@ def test_coda_unit_error_in_lone_annual_report_is_not_a_currency_change():
     assert rc.reporting_currency(annual) == "EUR"  # the annual report alone would flag
     assert rc.corroborated_currency(annual, ["USD", "USD"]) is None
     assert rc.corroborated_currency(annual, ["EUR"]) == "EUR"  # a later filing agrees: a real EUR reporter
-    assert rc.corroborated_currency(annual, ["GBP"]) is None  # a different currency contradicts
+    assert rc.corroborated_currency(annual, ["GBP"]) == "EUR"  # another currency is no USD proof
+    assert rc.corroborated_currency(annual, ["EUR", "USD"]) == "EUR"
     assert rc.corroborated_currency(annual, []) == "EUR"  # nothing to contradict (20-F filer)
     assert rc.corroborated_currency(annual, None) == "EUR"
     assert rc.corroborated_currency(["USD"], ["EUR"]) is None
@@ -162,8 +160,9 @@ class _Conn:
 def test_reporting_currencies_chunks_and_flags():
     conn = _Conn([(1, "CAD"), (1, "shares"), (2, "USD"), (3, "EUR"), (3, "USD")])
     out = rc.reporting_currencies(conn, [3, 2, 1, 1], chunk=2)
-    assert out == {1: "CAD"}
-    assert conn.cur.calls == [[1, 2], [1], [3]]  # the flagged company 1 is re-read on the periodic forms
+    assert out == {1: "CAD", 3: "EUR"}  # 3 has EUR beside USD: hidden
+    assert conn.cur.calls == [[1, 2], [1], [3], [3]]  # flagged companies are re-read on the periodic forms
+    assert rc.reporting_currencies(conn, [1, 3], convertible_only=True) == {1: "CAD"}
     assert rc.reporting_currencies(_Conn([]), []) == {}
 
 

@@ -153,7 +153,9 @@ RULES: dict[str, Rule] = {
             "ttm.consecutive_window@1",
             "RF-01",
             "lane2",
-            "date-based contiguous TTM windows (W1)",
+            "every TTM metric: four consecutive quarters (by date) ending at the current quarter, held when one is held or "
+            "missing (doc 02, 2026-12-27; mapper/ttm_guards.py). dry_run records the expanded_metrics inputs only; "
+            "price_metrics and ttm treat dry_run as off",
             dry_run=True,
         ),
         _r("ttm.age_guard@1", "RF-02", "lane2", "TTM age guard (W2)", dry_run=True),
