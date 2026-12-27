@@ -89,6 +89,7 @@ minimize false 'stale' flags rather than to catch every real gap quickly.
 
 import re
 from datetime import date, timedelta
+from typing import Any
 
 import psycopg
 import structlog
@@ -356,7 +357,7 @@ def update_status(
     ciks: set[str],
     as_of: date | None = None,
     dry_run: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """A company whose status depends on a Form 15 cover page that could not be
     read keeps its current row, and its CIK is listed in `cover_page_unread`.
     `dry_run` writes nothing and returns the rows in `would_write`."""
@@ -391,7 +392,7 @@ def update_status(
 
     rows = []
     unread: list[str] = []
-    stats = {
+    stats: dict[str, Any] = {
         "considered": 0,
         "active": 0,
         "stale": 0,
