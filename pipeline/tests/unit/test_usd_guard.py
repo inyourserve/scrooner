@@ -44,13 +44,15 @@ class _Cursor:
             self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
         elif "unnest(v.source_fact_ids)" in sql:
             self.rows = [
-                (cid, *row) for cid in params[0] for row in c.sources.get(cid, [])
+                (cid, *row) for cid in params["ids"] for row in c.sources.get(cid, [])
             ]
         elif "from analytics.canonical_fact" in sql:
             self.rows = [
-                (cid, unit.rstrip("="), unit.endswith("="))
+                (cid, name, end, fp, n, *_unit(unit))
                 for cid in params["ids"]
-                for unit in c.inputs.get(cid, ())
+                for n, (name, end, fp, *units) in enumerate(c.inputs.get(cid, ()))
+                for unit in units or [None]
+                if name in params["names"]
             ]
         elif "from core.fact" in sql:
             self.rows = [(i, u) for i in params["ids"] for u in c.core.get(i, ())]
@@ -108,20 +110,26 @@ def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
     assert "ebitda" not in neutral and "gross_margin" in neutral
 
 
-def _sources(*values):
-    """Rows of SOURCE_UNITS_SQL: a unit ending "=" has an equal USD copy in the same filing; no unit: no source fact."""
+def _unit(unit):
+    """ "cad" -> (cad, no copies); "aud=" has an equal USD copy in the filing, "usd=cad" an equal CAD copy."""
+    if unit is None:
+        return None, None
+    code, sep, copy = unit.partition("=")
+    return code, (copy or "usd") if sep else None
+
+
+def _sources(*values, end=None):
+    """Rows of SOURCE_UNITS_SQL; a value with no unit has no source fact."""
     return [
-        (
-            value_id,
-            metric,
-            END,
-            "FY",
-            unit and unit.rstrip("="),
-            bool(unit) and unit.endswith("="),
-        )
+        (value_id, metric, end or END, "FY", *_unit(unit))
         for value_id, metric, *units in values
         for unit in units or [None]
     ]
+
+
+def _input(name, *units, end=None, fp="FY"):
+    """One canonical_fact input: (concept, period end, fiscal period, units of its sources)."""
+    return (name, end or END, fp, *units)
 
 
 def test_a_usd_reporters_value_from_another_currency_is_held():
@@ -153,7 +161,11 @@ def test_a_usd_reporters_value_from_another_currency_is_held():
         # URG 10-K 0001558370-20-001802: equity 51,847,000 tagged CAD in the equity statement, USD on the balance sheet
         [(1, "ebitda", "cad="), (2, "gross_margin", "cad=", "usd")],
         # SMTK 10-K/A 0001558370-22-013870: pretax loss (17,126,000) tagged USN, with and without a USD copy
-        [(1, "ebitda", "usn="), (2, "gross_margin", "usn", "usd"), (3, "ebitda", "usn")],
+        [
+            (1, "ebitda", "usn="),
+            (2, "gross_margin", "usn", "usd"),
+            (3, "ebitda", "usn"),
+        ],
     ],
     ids=["UNM", "LFWD", "URG", "SMTK"],
 )
@@ -169,7 +181,12 @@ def test_a_unit_tag_slip_on_a_us_dollar_amount_is_served(rows):
         (1, "fcf", "cny", "usd"),  # MLGO FY2025: a mixed subtraction
         (1, "ebitda", "eur"),  # FOCL FY2023
         (1, "net_change_in_cash", "cny"),  # MLGO FY2021
-        (1, "net_change_in_cash", "cny", "usd="),  # SJ: no equal USD copy of the CNY figure
+        (
+            1,
+            "net_change_in_cash",
+            "cny",
+            "usd=",
+        ),  # SJ: no equal USD copy of the CNY figure
     ],
     ids=["MLGO-FY25", "FOCL", "MLGO-FY21", "SJ"],
 )
@@ -258,10 +275,10 @@ def _held(conn):
     [
         # MLGO FY2025 (0001829126-26-002991): fcf 17,440,565 = RMB 17,441,724 - US$1,159
         (USD_CO, "USD", [(1, "fcf", "cny", "usd")]),
-        # Enbridge (CIK 1009922): CAD reporter, fcf from CAD and USD facts; a ratio too
+        # CPKC (CIK 16875): CAD reporter, an amount and a ratio from CAD and USD facts
         (CAD_CO, "CAD", [(1, "fcf", "cad", "usd"), (2, "fcf_margin", "cad", "usd")]),
     ],
-    ids=["MLGO", "ENB"],
+    ids=["MLGO", "CPKC"],
 )
 def test_mixed_inputs_hold_every_reporter(company, currency, rows):
     conn = _Conn(fsn={company: currency}, sources={company: _sources(*rows)})
@@ -270,90 +287,151 @@ def test_mixed_inputs_hold_every_reporter(company, currency, rows):
 
 
 @pytest.mark.parametrize(
-    "rows",
+    "company,currency,rows",
     [
-        [(1, "gross_margin", "cad", "cad")],  # a non-USD reporter's own currency
-        [(1, "gross_margin", "cad", "shares")],  # a share-count denominator
-        [(1, "gross_margin", "cad/shares", "cad", "pure")],
-        [(1, "gross_margin", "cad=", "usd"), (2, "gross_margin", "usn", "usd")],
+        # a non-USD reporter's own currency
+        (CAD_CO, "CAD", [(1, "gross_margin", "cad", "cad")]),
+        # a share-count denominator
+        (CAD_CO, "CAD", [(1, "gross_margin", "cad", "shares")]),
+        (CAD_CO, "CAD", [(1, "gross_margin", "cad/shares", "cad", "pure")]),
+        # a USD reporter's unit-tag slips
+        (
+            USD_CO,
+            "USD",
+            [(1, "gross_margin", "cad=", "usd"), (2, "gross_margin", "usn", "usd")],
+        ),
     ],
     ids=["all-CAD", "shares", "per-share", "twin-USN"],
 )
-def test_one_currency_is_not_mixed(rows):
-    conn = _Conn(fsn={CAD_CO: "CAD"}, sources={CAD_CO: _sources(*rows)})
-    usd_guard.enforce(conn, CAD_CO)
-    assert _held(conn) == {}
-
-
-@pytest.mark.parametrize(
-    "company,currency,inputs",
-    [
-        (USD_CO, "USD", ["usd", "shares"]),
-        (CAD_CO, "CAD", ["cad", "cad/shares"]),
-        (CAD_CO, "CAD", ["aud=", "usd"]),
-    ],
-)
-def test_a_ratio_without_lineage_inherits_a_single_input_currency(
-    company, currency, inputs
-):
-    conn = _Conn(
-        fsn={company: currency},
-        sources={company: _sources((1, "roe"), (2, "zero_debt"))},
-        inputs={company: inputs},
-    )
+def test_one_currency_is_not_mixed(company, currency, rows):
+    conn = _Conn(fsn={company: currency}, sources={company: _sources(*rows)})
     usd_guard.enforce(conn, company)
     assert _held(conn) == {}
 
 
-@pytest.mark.parametrize("company,currency", [(USD_CO, "USD"), (CAD_CO, "CAD")])
-def test_a_ratio_without_lineage_is_held_as_unproven(company, currency):
-    rows = _sources(
-        (1, "roe"),  # inputs are concepts, not metrics
-        (2, "debt_to_ebitda"),  # a ttm formula
-        (3, "share_dilution_trend"),  # share counts only
-    )
+def _guard(company, currency, rows, inputs=()):
     conn = _Conn(
         fsn={company: currency},
         sources={company: rows},
-        inputs={company: ["cad", "usd"]},
+        inputs={company: list(inputs)},
     )
     usd_guard.enforce(conn, company)
-    assert _held(conn) == {UNPROVEN: [1, 2]}
+    return _held(conn)
 
 
-def test_a_ratio_without_any_known_input_currency_is_held_as_unproven():
-    conn = _Conn(fsn={USD_CO: "USD"}, sources={USD_CO: _sources((1, "roe"))})
-    usd_guard.enforce(conn, USD_CO)
-    assert _held(conn) == {UNPROVEN: [1]}
+def test_a_ratio_without_lineage_is_traced_to_its_canonical_inputs():
+    """The row's own period is all CAD; a USD input elsewhere does not matter."""
+    rows = _sources((1, "effective_tax_rate_gap"), (2, "zero_debt"))
+    inputs = [
+        _input("effective_tax_rate_reported", "pure"),
+        _input("income_tax_expense", "cad"),
+        _input("income_before_tax_resolved", "cad"),  # the _resolved name is traced
+        _input("total_debt_resolved", "cad"),
+        _input("total_debt", "usd", end=date(2024, 12, 31)),
+    ]
+    assert _guard(CAD_CO, "CAD", rows, inputs) == {}
+    inputs[1] = _input("income_tax_expense", "usd")
+    assert _guard(CAD_CO, "CAD", rows, inputs) == {MIXED: [1]}
 
 
 @pytest.mark.parametrize(
-    "units,expected",
+    "inputs,expected",
     [
-        (("usd", "usd", "usd"), {}),
-        (("cad", "usd", "cad"), {MIXED: [4]}),
-        (("usd", "usd", None), {UNPROVEN: [4]}),
+        ([("cad", "cad"), ("cad", "cad")], {}),
+        ([("cad", "cad"), ("usd", "usd")], {MIXED: [1]}),  # across the periods
+        ([("cad", "cad"), ("cad", None)], {UNPROVEN: [1]}),  # no lineage
+        ([("cad", "cad")], {UNPROVEN: [1]}),  # the base year is not there
     ],
-    ids=["all-one", "mixed", "one-input-missing"],
+    ids=["one", "mixed-across-years", "no-lineage", "year-missing"],
 )
-def test_a_ratio_without_lineage_inherits_from_its_input_metrics(units, expected):
-    names = ("debtor_days", "inventory_days", "payables_days")
-    rows = [(i + 1, name, unit) for i, (name, unit) in enumerate(zip(names, units)) if unit]
-    # the company has a second currency elsewhere, so only the input metrics can prove the ratio
-    rows += [(9, "gross_margin", "cad"), (4, "cash_conversion_cycle")]
-    conn = _Conn(fsn={CAD_CO: "CAD"}, sources={CAD_CO: _sources(*rows)}, inputs={CAD_CO: ["cad", "usd"]})
-    usd_guard.enforce(conn, CAD_CO)
-    assert _held(conn) == expected
+def test_a_growth_ratio_is_traced_over_both_years(inputs, expected):
+    ends = (END, date(2024, 12, 31))
+    rows = [
+        _input(name, unit, end=end)
+        for end, units in zip(ends, inputs)
+        for name, unit in zip(("cfo", "capex"), units)
+    ]
+    rows.append(_input("cfo", "usd", end=date(2020, 12, 31)))  # not read by yoy
+    assert _guard(CAD_CO, "CAD", _sources((1, "fcf_growth_yoy")), rows) == expected
 
 
-def test_a_usd_price_over_cny_inputs_is_mixed_only_when_two_currencies_are_seen():
-    conn = _Conn(
-        fsn={USD_CO: "USD"},
-        sources={USD_CO: _sources((1, "ev_ebitda"))},
-        inputs={USD_CO: ["cny"]},
+def test_a_trailing_ratio_needs_four_quarters():
+    quarters = [date(2025, m, 28) for m in (3, 6, 9, 12)]
+    inputs = [
+        _input(name, "cad", end=end, fp=f"Q{n}")
+        for n, end in enumerate(quarters, 1)
+        for name in ("cfo_resolved", "capex_resolved", "share_buybacks_resolved")
+    ] + [_input("revenue", "usd", end=date(2019, 12, 31))]
+    rows = _sources((1, "share_repurchases_pct_fcf"))
+    assert _guard(CAD_CO, "CAD", rows, inputs) == {}
+    inputs.append(_input("revenue", "cad", end=quarters[-1], fp="Q4"))
+    assert _guard(CAD_CO, "CAD", rows, inputs[3:]) == {}  # one currency company-wide
+    mixed = inputs[3:] + [_input("cfo", "usd", end=date(2015, 12, 31))]
+    assert _guard(CAD_CO, "CAD", rows, mixed) == {UNPROVEN: [1]}
+
+
+@pytest.mark.parametrize("company,currency", [(USD_CO, "USD"), (CAD_CO, "CAD")])
+def test_a_ratio_whose_trace_fails_is_held_as_unproven(company, currency):
+    rows = _sources(
+        (1, "roe"),
+        (2, "debt_to_ebitda"),
+        (3, "share_dilution_trend"),  # share counts only
     )
-    usd_guard.enforce(conn, USD_CO)
-    assert _held(conn) == {UNPROVEN: [1]}
+    inputs = [_input("net_income", "cad", end=date(2024, 12, 31))]
+    inputs.append(_input("total_debt", "usd", end=date(2024, 12, 31)))
+    held = _guard(company, currency, rows, inputs)
+    assert held == {UNPROVEN: [1, 2]}
+
+
+@pytest.mark.parametrize(
+    "metric", ["roe", "ev_ebitda"]
+)  # the USD price alone proves nothing
+def test_a_ratio_of_a_company_with_no_readable_input_is_held_as_unproven(metric):
+    assert _guard(USD_CO, "USD", _sources((1, metric))) == {UNPROVEN: [1]}
+
+
+def test_a_usd_price_over_cny_inputs_is_mixed():
+    quarters = [date(2025, m, 28) for m in (3, 6, 9, 12)]
+    inputs = [
+        _input("diluted_eps", "cny/shares", end=end, fp=f"Q{n}")
+        for n, end in enumerate(quarters, 1)
+    ]
+    assert _guard(USD_CO, "USD", _sources((1, "trailing_pe")), inputs) == {MIXED: [1]}
+
+
+@pytest.mark.parametrize(
+    "metric,units",
+    [
+        # NXT Energy (CIK 1009922) FY2021, CAD statements (20-F 0001654954-22-005703): capex and revenue also tagged USD
+        ("fcf_margin", ("cad", "usd=cad", "cad=usd")),
+        ("pretax_margin", ("cad", "cad=usd")),
+    ],
+)
+def test_a_copy_in_the_reporting_currency_wins_for_a_non_usd_reporter(metric, units):
+    assert _guard(CAD_CO, "CAD", _sources((1, metric, *units))) == {}
+    conn = _Conn(sources={CAD_CO: _sources((1, metric, *units))})
+    held = usd_guard.input_currency_holds(
+        conn, [CAD_CO], {CAD_CO: "CAD"}, home_copy_wins=False
+    )
+    assert [h.reason for h in held] == [MIXED]  # the USD copy winning held it
+
+
+@pytest.mark.parametrize(
+    "company,currency,row",
+    [
+        # Recon (CIK 1442620) Q4 FY2016 interest_coverage: USD convenience figure over CNY interest (0001144204-16-125768)
+        (CAD_CO, "CNY", (1, "interest_coverage_ratio", "usd", "cny")),
+        # Recon FY2021 eps_growth_yoy: CNY (1.80) against USD (0.28) (20-F 0001104659-21-139057)
+        (CAD_CO, "CNY", (1, "eps_growth_yoy", "cny/shares", "usd/shares")),
+        # CPKC (16875) FY2024 debt_to_equity: US$1,102M commercial paper added to C$ debt (0000016875-25-000008)
+        (CAD_CO, "CAD", (1, "debt_to_equity", "cad", "usd=usd", "cad")),
+        # Canopy (1737927) FY2026 net_margin: USD net income (DEF 14A 0001104659-26-092759) over CAD revenue
+        (CAD_CO, "CAD", (1, "net_margin", "usd=usd", "cad")),
+    ],
+    ids=["Recon-coverage", "Recon-eps", "CPKC", "Canopy"],
+)
+def test_filing_read_true_positives_stay_held(company, currency, row):
+    assert _guard(company, currency, _sources(row)) == {MIXED: [1]}
 
 
 @pytest.mark.parametrize(

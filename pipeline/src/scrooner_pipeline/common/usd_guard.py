@@ -12,13 +12,14 @@ Inputs in two currencies (X269): every reporter's derived value whose inputs mix
 still have a period whose figure is only in another currency (a convenience translation beside a CNY statement: MLGO FY2021,
 SJ FY2019); an amount or price ratio computed from it is held with `printed_currency_mismatch`.
 
-A ratio with no source_fact_ids inherits the currency of its inputs. It is kept when the company's calculation inputs are all
-in one currency (USD price included for a price ratio), or when every input is a metric of the same period_end with lineage in
-one currency. Else it is held: `mixed_currency_inputs` when two currencies are seen among its input metrics, else
-`input_currency_unproven`. There is no exemption list and no other release: such a row leaves the hold only when the ratio
-gains source_fact_ids. Share and pure units carry no currency.
+A ratio with no source_fact_ids is traced to its inputs in analytics.canonical_fact (source_fact_ids, else
+source_value_ids; `_resolved` names included) over the periods the formula reads (_TRACE), the USD price added for a price
+ratio. Two currencies seen: `mixed_currency_inputs`, also across the periods of a growth ratio. An input the trace cannot
+find or read: `input_currency_unproven`, unless every traced input of the company is in one currency. There is no exemption
+list. Share and pure units carry no currency.
 Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
-the unit "USN" (next-day US dollar, SMTK).
+the unit "USN" (next-day US dollar, SMTK). For a non-USD reporter a copy in its reporting currency wins over the USD copy
+(NXT, CIK 1009922: Canadian-dollar statements also tagged USD).
 
 `enforce` is called by every writer of analytics.metric_value inside its own transaction, so a withheld value is never
 committed; it covers every stored row of the company, including rows a calculator keeps or does not rewrite. The screener applies
@@ -30,7 +31,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
@@ -63,45 +64,55 @@ CURRENCY_FREE_METRICS = frozenset(
     }
 )
 
-# one row per source fact of each stored value of the companies (source_fact_ids are core.fact ids): its unit, and whether
-# the same filing states the same figure for the same element and period in US dollars. A value without a resolvable source
-# fact gives one row with a null unit.
-_USD_TWIN = """exists (
-    select 1 from core.fact t
+
+# the currencies of the copies of a fact in its filing (same element, period, figure and per-unit), itself included.
+# Only asked where a copy can change the answer: a unit other than USD, or any unit of a non-USD reporter (param `non`).
+def _copies(company: str) -> str:
+    return f"""case when lower(u.unit_name) like 'usd%%' and not ({company} = any(%(non)s::bigint[])) then null else (
+    select string_agg(distinct split_part(lower(tu.unit_name), '/', 1), ',')
+    from core.fact t
     join core.unit tu on tu.id = t.unit_id
     where t.company_id = f.company_id and t.filing_id = f.filing_id and t.concept_id = f.concept_id
       and t.period_id = f.period_id and t.value = f.value
-      and lower(tu.unit_name) = 'usd' || substr(lower(u.unit_name), length(split_part(u.unit_name, '/', 1)) + 1)
-)"""
+      and substr(lower(tu.unit_name), length(split_part(tu.unit_name, '/', 1)) + 1)
+          = substr(lower(u.unit_name), length(split_part(u.unit_name, '/', 1)) + 1)
+) end"""
+
+
+# one row per source fact of each stored value of the companies (source_fact_ids are core.fact ids): its unit and the
+# currencies of its copies. A value without a resolvable source fact gives one row with a null unit.
 SOURCE_UNITS_SQL = f"""
-select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name,
-       case when lower(u.unit_name) like 'usd%%' then true else {_USD_TWIN} end
+select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_copies("v.company_id")}
 from analytics.metric_value v
 join analytics.metric_definition d on d.id = v.metric_definition_id
 left join lateral unnest(v.source_fact_ids) s(fact_id) on true
 left join core.fact f on f.id = s.fact_id
 left join core.unit u on u.id = f.unit_id
-where v.company_id = any(%s) and v.value is not null
+where v.company_id = any(%(ids)s) and v.value is not null
 """
-# every unit the calculators' inputs (analytics.canonical_fact) were read in, with the same USD-copy test
+# one row per source of each calculator input (analytics.canonical_fact): core.fact, else fsn.value. A row without a
+# resolvable source gives one row with a null unit.
 INPUT_UNITS_SQL = f"""
-select distinct cf.company_id, u.unit_name,
-       case when lower(u.unit_name) like 'usd%%' then true else {_USD_TWIN} end
+select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, u.unit_name, {_copies("cf.company_id")}
 from analytics.canonical_fact cf
-cross join lateral unnest(cf.source_fact_ids) s(fact_id)
-join core.fact f on f.id = s.fact_id
-join core.unit u on u.id = f.unit_id
-where cf.company_id = any(%(ids)s)
-union
-select distinct cf.company_id, f.uom,
-       case when f.uom like 'USD%%' then true else exists (
-           select 1 from fsn.value t
+join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
+join core.period p on p.id = cf.period_id
+left join lateral unnest(cf.source_fact_ids) s(fact_id) on true
+left join core.fact f on f.id = s.fact_id
+left join core.unit u on u.id = f.unit_id
+where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s)
+union all
+select cf.company_id, cc.name, p.end_date, p.fiscal_period, cf.id, f.uom,
+       case when f.uom like 'USD%%' and not (cf.company_id = any(%(non)s::bigint[])) then null else (
+           select string_agg(distinct split_part(lower(t.uom), '/', 1), ',') from fsn.value t
            where t.filing_id = f.filing_id and t.tag_id = f.tag_id and t.ddate = f.ddate and t.qtrs = f.qtrs
-             and t.dim_id = f.dim_id and t.value = f.value and t.uom = 'USD') end
+             and t.dim_id = f.dim_id and t.value = f.value) end
 from analytics.canonical_fact cf
+join analytics.canonical_concept cc on cc.id = cf.canonical_concept_id
+join core.period p on p.id = cf.period_id
 cross join lateral unnest(cf.source_value_ids) s(value_id)
 join fsn.value f on f.id = s.value_id
-where cf.company_id = any(%(ids)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
+where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s) and coalesce(cardinality(cf.source_fact_ids), 0) = 0
 """
 
 # units that are the US dollar under another code
@@ -144,13 +155,19 @@ group by c.cid, u.unit_name
 """
 
 
-def fact_currency(unit: str | None, usd_twin: bool) -> str | None:
-    """The currency of one input fact: its unit ('CNY/shares' is CNY), None for shares, pure and no unit. A unit with an
-    equal US dollar copy in the same filing, and "USN", are USD."""
+def fact_currency(
+    unit: str | None, copies: str | None = None, home: str | None = None
+) -> str | None:
+    """The currency of one input fact: its unit ('CNY/shares' is CNY), None for shares, pure and no unit. `copies`: the
+    currencies of the equal-valued copies in the same filing; `home`: a non-USD reporter's reporting currency. A copy in
+    `home` wins, else a US dollar copy, and "USN" is USD."""
     code = rcur.currency_of_uom((unit or "").split("/")[0])
     if code is None:
         return None
-    return "USD" if usd_twin or code in USD_UNITS else code
+    seen = {code, *(c.upper() for c in (copies or "").split(",") if c)}
+    if home and home in seen:
+        return home
+    return "USD" if seen & set(USD_UNITS) else code
 
 
 @lru_cache(maxsize=1)
@@ -166,14 +183,158 @@ def is_ratio(metric: str) -> bool:
     )
 
 
+def _base(name: str) -> str:
+    """The base concept: total_debt_resolved -> total_debt, revenue_sanity_resolved -> revenue."""
+    return re.sub(r"(_sanity)?_resolved$", "", name)
+
+
+def _rank(name: str) -> int:
+    """As mapper/shown_source: the sanity-resolved row, then the resolved row, then the base one."""
+    return (
+        0
+        if name.endswith("_sanity_resolved")
+        else 1
+        if name.endswith("_resolved")
+        else 2
+    )
+
+
+def _at(select: str, *concepts: str) -> tuple[tuple[str, str], ...]:
+    return tuple((concept, select) for concept in concepts)
+
+
+_EBITDA = ("operating_income", "depreciation_and_amortization")
+_FCF = ("cfo", "capex")
+_MARGIN = ("revenue", "gross_profit|cost_of_revenue")
+_SCORE = (
+    "net_income",
+    "cfo",
+    "total_assets",
+    "current_assets",
+    "current_liabilities",
+    "revenue",
+    "gross_profit|cost_of_revenue",
+    "total_debt",
+)
+# metric -> (input concept, periods read) for the formulas that read more than the row's own period.
+# q4: the last four quarters to the row's end; latest: the newest row to it; all: every row to it; fyN: the fiscal year
+# ending N years before it. "a|b": either concept.
+_TRACE: dict[str, tuple[tuple[str, str], ...]] = {
+    **{
+        f"fcf_growth_{suffix}": _at("fy0", *_FCF) + _at(f"fy{years}", *_FCF)
+        for suffix, years in (("yoy", 1), ("3y_cagr", 3), ("5y_cagr", 5))
+    },
+    "ebitda_margin": _at("q4", *_EBITDA, "revenue"),
+    "net_debt_ebitda": _at("q4", *_EBITDA)
+    + _at("latest", "total_debt", "cash_and_equivalents"),
+    "debt_to_ebitda": _at("q4", *_EBITDA) + _at("latest", "total_debt"),
+    "dividends_pct_fcf": _at("q4", *_FCF, "dividends_paid"),
+    "share_repurchases_pct_fcf": _at("q4", *_FCF, "share_buybacks"),
+    "fcf_per_share": _at("q4", *_FCF),
+    "ev_ebitda": _at("q4", *_EBITDA)
+    + _at("latest", "total_debt", "cash_and_equivalents"),
+    "ev_sales": _at("q4", "revenue")
+    + _at("latest", "total_debt", "cash_and_equivalents"),
+    "buyback_yield": _at("q4", "share_buybacks"),
+    "total_shareholder_yield": _at("q4", "share_buybacks", "dividends_paid"),
+    "trailing_pe": _at("q4", "diluted_eps"),
+    "peg_ratio": _at("q4", "diluted_eps")
+    + _at("fy0", "diluted_eps")
+    + _at("fy1", "diluted_eps"),
+    "cash_conversion_cycle": _at(
+        "latest",
+        "accounts_receivable",
+        "revenue",
+        "inventory",
+        "cost_of_revenue",
+        "accounts_payable",
+    ),
+    "fcf_gt_net_income": _at("period", "net_income", *_FCF),
+    "zero_debt": _at("period", "total_debt"),
+    "profitable_streak_years": _at("all", "net_income"),
+    "margin_expanding_3yr": _at("fy0", *_MARGIN)
+    + _at("fy1", *_MARGIN)
+    + _at("fy2", *_MARGIN),
+    "piotroski_f_score": _at("fy0", *_SCORE) + _at("fy1", *_SCORE),
+    "dividend_growth_streak_years": _at("all", "dividends_per_share"),
+}
+# names in a registry expression that are share counts or the price, never a filing amount
+_NO_CURRENCY_NAMES = frozenset({"shares_outstanding", "market_cap", "price"})
+_EXPANDS = {"ebitda": _EBITDA, "fcf": _FCF}
+
+
 @lru_cache(maxsize=None)
-def _input_names(metric: str) -> tuple[str, ...] | None:
-    """The names in the registry expression of a single-period formula, else None (no expression, ttm/growth/lag/avg)."""
+def _inputs(metric: str) -> tuple[tuple[str, str], ...]:
+    """What the metric reads, () when not known: _TRACE, else the names of a single-period registry expression."""
+    if metric in _TRACE:
+        return _TRACE[metric]
     m = get_registry().get(metric)
     text = m.expression if m else ""
     if not text or re.search(r"[a-z_]+\(", text):
-        return None
-    return tuple(expr.names(expr.parse(text)))
+        return ()
+    return _at(
+        "period",
+        *(
+            concept
+            for name in expr.names(expr.parse(text))
+            if name not in _NO_CURRENCY_NAMES
+            for concept in _EXPANDS.get(name, (_base(name),))
+        ),
+    )
+
+
+def _concept_names(concepts: Iterable[str]) -> list[str]:
+    return sorted(
+        f"{base}{suffix}"
+        for concept in concepts
+        for base in concept.split("|")
+        for suffix in ("", "_resolved", "_sanity_resolved")
+    )
+
+
+class _Input(NamedTuple):
+    end: date
+    fiscal_period: str
+    currencies: frozenset[str]
+    linked: bool  # every source of this input was read
+
+
+def _rows(rows: list[_Input], select: str, end: date) -> tuple[list[_Input], bool]:
+    """The input rows a selector reads, and whether they are all there."""
+    upto = sorted((r for r in rows if r.end <= end), key=lambda r: r.end)
+    if select == "period":
+        found = [r for r in rows if r.end == end]
+    elif select == "latest":
+        found = [r for r in upto if r.end == upto[-1].end]
+    elif select == "all":
+        found = upto
+    elif select == "q4":
+        ends = sorted({r.end for r in upto if r.fiscal_period.startswith("Q")})[-4:]
+        found = [r for r in upto if r.fiscal_period.startswith("Q") and r.end in ends]
+        return found, len(ends) == 4
+    else:
+        target = end - timedelta(days=round(365.25 * int(select[2:])))
+        found = [
+            r
+            for r in rows
+            if r.fiscal_period == "FY" and abs((r.end - target).days) <= 20
+        ]
+    return found, bool(found)
+
+
+def _trace(
+    metric: str, end: date, inputs: dict[str, list[_Input]]
+) -> tuple[set[str], bool]:
+    """(currencies of the metric's inputs, whether every input was found and read)."""
+    wanted = _inputs(metric)
+    found: set[str] = set()
+    complete = bool(wanted)
+    for concept, select in wanted:
+        rows = [r for base in concept.split("|") for r in inputs.get(base, ())]
+        rows, there = _rows(rows, select, end)
+        complete &= there and all(r.linked for r in rows)
+        found.update(*(r.currencies for r in rows))
+    return found, complete
 
 
 class Hold(NamedTuple):
@@ -186,24 +347,60 @@ class Hold(NamedTuple):
     currencies: frozenset[str]  # the currencies seen among the value's inputs
 
 
+def _company_inputs(
+    conn: Any,
+    ids: list[int],
+    names: list[str],
+    non_usd: dict[int, str],
+    homes: dict[int, str],
+) -> dict[int, dict[str, list[_Input]]]:
+    """company_id -> base concept -> the calculator inputs, one per (end, fiscal_period), the preferred concept's."""
+    with conn.cursor() as cur:
+        cur.execute(
+            INPUT_UNITS_SQL, {"ids": ids, "names": names, "non": sorted(non_usd)}
+        )
+        facts: dict[tuple, list] = {}
+        for cid, name, end, fp, fact_id, unit, copies in cur.fetchall():
+            row = facts.setdefault((cid, name, end, fp, fact_id), [set(), False])
+            if unit is not None:
+                row[1] = True
+                if code := fact_currency(unit, copies, homes.get(cid)):
+                    row[0].add(code)
+    best: dict[tuple, tuple[int, _Input]] = {}
+    for (cid, name, end, fp, _), (found, linked) in facts.items():
+        key = (cid, _base(name), end, fp or "")
+        row = _Input(end, fp or "", frozenset(found), linked)
+        if key not in best or _rank(name) < best[key][0]:
+            best[key] = (_rank(name), row)
+    out: dict[int, dict[str, list[_Input]]] = {}
+    for (cid, base, _, _), (_, row) in best.items():
+        out.setdefault(cid, {}).setdefault(base, []).append(row)
+    return out
+
+
 def input_currency_holds(
-    conn: Any, company_ids: Iterable[int], non_usd: dict[int, str]
+    conn: Any,
+    company_ids: Iterable[int],
+    non_usd: dict[int, str],
+    home_copy_wins: bool = True,
 ) -> list[Hold]:
     """The stored values to hold for the currency of their inputs. `non_usd`: non_usd_companies of `company_ids`; their
-    amounts and price metrics with inputs of one currency are left to the `non_usd_reporting` blank. Read-only."""
+    amounts and price metrics with inputs of one currency are left to the `non_usd_reporting` blank. `home_copy_wins`
+    False reads every filing copy as before, the USD one winning (for the dry run's count). Read-only."""
     ids = list(company_ids)
+    homes = non_usd if home_copy_wins else {}
     neutral = currency_neutral_metrics()
     values: dict[int, tuple[int, str, date, str]] = {}
     seen: dict[int, set[str]] = {}
     linked: set[int] = set()
     with conn.cursor() as cur:
-        cur.execute(SOURCE_UNITS_SQL, (ids,))
-        for cid, value_id, metric, end, label, unit, twin in cur.fetchall():
+        cur.execute(SOURCE_UNITS_SQL, {"ids": ids, "non": sorted(non_usd)})
+        for cid, value_id, metric, end, label, unit, copies in cur.fetchall():
             values[value_id] = (cid, metric, end, label)
             found = seen.setdefault(value_id, set())
             if unit is not None:
                 linked.add(value_id)
-                if (code := fact_currency(unit, twin)) is not None:
+                if code := fact_currency(unit, copies, homes.get(cid)):
                     found.add(code)
 
     holds: list[Hold] = []
@@ -215,46 +412,39 @@ def input_currency_holds(
         )
 
     unlinked = []
-    # (company, metric, period_end) -> currencies of that metric's values with lineage
-    by_input: dict[tuple[int, str, date], set[str]] = {}
-    company_inputs: dict[int, set[str]] = {}
-    for value_id, (cid, metric, end, _) in values.items():
+    for value_id, (cid, metric, _, _) in values.items():
         found = seen[value_id]
         if value_id not in linked:
             if is_ratio(metric) and (cid not in non_usd or metric in neutral):
                 unlinked.append(value_id)
-            continue
-        if found:
-            by_input.setdefault((cid, metric, end), set()).update(found)
-            company_inputs.setdefault(cid, set()).update(found)
-        if len(found) > 1:
+        elif len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif cid not in non_usd and metric not in neutral and found - {"USD"}:
             hold(value_id, FOREIGN_INPUT_REASON, found)
     if not unlinked:
         return holds
 
-    with conn.cursor() as cur:
-        cur.execute(INPUT_UNITS_SQL, {"ids": sorted({values[v][0] for v in unlinked})})
-        for cid, unit, twin in cur.fetchall():
-            if (code := fact_currency(unit, twin)) is not None:
-                company_inputs.setdefault(cid, set()).add(code)
+    names = _concept_names(c for v in unlinked for c, _ in _inputs(values[v][1]))
+    inputs = _company_inputs(
+        conn, sorted({values[v][0] for v in unlinked}), names, non_usd, homes
+    )
+    # every currency of the company's traced inputs
+    whole: dict[int, set[str]] = {
+        cid: set().union(*(r.currencies for rows in by.values() for r in rows))
+        for cid, by in inputs.items()
+    }
     for value_id in unlinked:
         cid, metric, end, _ = values[value_id]
         price = {"USD"} if metric in _price_metrics() else set()
-        if len(company_inputs.get(cid, set()) | price) == 1:
-            continue
-        names = _input_names(metric)
-        inputs = [by_input.get((cid, name, end)) for name in names or ()]
-        found = set().union(price, *(i for i in inputs if i))
-        if names and all(inputs) and len(found) == 1:
-            continue
-        # a price alone is one currency: "mixed" needs two seen among the inputs
-        hold(
-            value_id,
-            MIXED_INPUTS_REASON if len(found) > 1 else UNPROVEN_INPUTS_REASON,
-            found,
-        )
+        found, complete = _trace(metric, end, inputs.get(cid, {}))
+        found |= price
+        if len(found) > 1:
+            hold(value_id, MIXED_INPUTS_REASON, found)
+        elif not complete and (
+            not whole.get(cid)
+            or len(whole[cid] | price) != 1  # a price alone proves nothing
+        ):
+            hold(value_id, UNPROVEN_INPUTS_REASON, found)
     return holds
 
 
