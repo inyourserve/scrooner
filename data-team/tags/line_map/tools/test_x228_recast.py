@@ -9,6 +9,8 @@ import json, os, subprocess, sys
 from datetime import date
 from decimal import Decimal as D
 
+import random
+
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1026,14 +1028,66 @@ def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
 
 # ---- exact before rounding, printed before built up (verify-5) ----
 def test_qsr_a_built_up_figure_never_serves_when_the_column_prints_one():
-    """QSR FY2025, 0001618756-26-000017 R10: the change (171)M ties cash 1,334 to 1,163; the same element also holds (105)
-    and 66 in the column, and FX is 16."""
-    lines = [(_INCL_R, -171000000), (_INCL_R, 66000000), (_INCL_R, -105000000), (_FX_R, 16000000)]
-    assert _gate(lines, 1334000000, 1163000000, -40000000) == (D(-171000000), None)
+    """QSR FY2025, 0001618756-26-000017 R10: the change (171)M ties cash 1,334 to 1,163."""
+    assert _gate([(_INCL_R, -171000000), (_FX_R, 16000000)], 1334000000, 1163000000, -40000000) == (D(-171000000), None)
     # printed within one unit beats a built-up figure that ties exactly: (171) printed, roll (170), FX 1
     assert _gate([(_INCL_R, -171000000), (_FX_R, 1000000)], 1334000000, 1164000000, -171000000) == (D(-171000000), None)
     # and a built-up figure one unit off never serves
     assert _gate([(_INCL_R, -105000000), (_FX_R, 16000000)], 1334000000, 1246000000, -105000000) == _UNTIED
+
+
+_AMB = (None, 'ambiguous_element_values')
+
+
+def _qsr(*older):
+    """The same element holds (171), 66 and (105) in the latest column; older: extra rows."""
+    y, end, o = date(2025, 1, 1), date(2025, 12, 31), date(2024, 12, 31)
+    row = lambda t, s, e, v, f: (t, s, e, D(v), f, True, True, True, f)
+    facts = [row(_INCL_R, y, end, v, 2) for v in (-171000000, 66000000, -105000000)]
+    facts += [row(_BAL, o, o, 1334000000, 2), row(_BAL, end, end, 1163000000, 2)]
+    return y, end, facts + [row(_INCL_R, y, end, v, f) for f, v in older]
+
+
+def _all_orders(facts, run):
+    """run() on several orders of the same facts: one and the same answer."""
+    shuffled = [list(facts), list(reversed(facts))]
+    for seed in range(40):
+        rows = list(facts)
+        random.Random(seed).shuffle(rows)
+        shuffled.append(rows)
+    answers = {run(rows) for rows in shuffled}
+    assert len(answers) == 1, answers
+    return answers.pop()
+
+
+def test_several_figures_under_one_element_are_chosen_by_the_cited_line_then_the_latest_print_else_held():
+    none = derived_vintage.Source()
+    y, end, facts = _qsr()
+    ask = lambda source: lambda rows: derived_vintage.net_change(end, y, D(-40000000), source, rows, 'FY')
+    assert _all_orders(facts, ask(none)) == _AMB
+    cited = derived_vintage.Source(printed={end: (D(-171000000), D(-40000000), 'R10.htm:30@a')})
+    assert _all_orders(facts, ask(cited)) == (D(-171000000), derived_vintage.CITED_BADGE + 'R10.htm:30@a')
+    # an older column that holds several takes the figure the latest filing states
+    later = [(_INCL_R, y, end, D(-171000000), 3, True, True, True, 3), (_BAL, date(2024, 12, 31), date(2024, 12, 31), D(1334000000), 3, True, True, True, 3),
+             (_BAL, end, end, D(1163000000), 3, True, True, True, 3)]
+    assert _all_orders(facts + later, ask(none)) == (D(-171000000), None)
+    # and its authoritative copy of that figure backs the latest print
+    unbacked = [(*r[:5], False, *r[6:]) if r[0] == _INCL_R else r for r in later]
+    assert _all_orders(facts + unbacked, ask(none)) == (D(-171000000), None)
+
+
+def test_two_figures_of_an_fx_or_balance_element_never_depend_on_the_order():
+    y, end, o = date(2016, 1, 1), date(2016, 12, 31), date(2015, 12, 31)
+    none = derived_vintage.Source()
+    row = lambda t, s, e, v: (t, s, e, D(v), 1, True, True, True, 1)
+    ask = lambda rows: derived_vintage.net_change(end, y, D(50000000), none, rows, 'FY')
+    balances = [row(_BAL, o, o, 100000000), row(_BAL, end, end, 143000000)]
+    two_fx = [row(_FX_R, y, end, -7000000), row(_FX_R, y, end, -2000000)]
+    # a printed figure that ties needs no FX figure; a built-up one would: held
+    assert _all_orders([row(CHG, y, end, 43000000), *two_fx, *balances], ask) == (D(43000000), None)
+    assert _all_orders([row(CHG, y, end, 50000000), *two_fx, *balances], ask) == _AMB
+    two_ends = [row(CHG, y, end, 43000000), *balances, row(_BAL, end, end, 90000000)]
+    assert _all_orders(two_ends, ask) == _AMB
 
 
 def test_one_unit_of_rounding_serves_and_records_its_margin():
