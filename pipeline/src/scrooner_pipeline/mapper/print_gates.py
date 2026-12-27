@@ -13,7 +13,10 @@ import psycopg
 
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches
 from scrooner_pipeline.common.print_rules import (
+    CAPEX_CAPTION_NOT_PURCHASE,
     CAPEX_NET_OF_DISPOSALS,
+    FILING_READ_CAPTIONS,
+    capex_type_caption,
     CAPEX_PURCHASE_ELEMENTS,
     caption_sales,
     NO_REVENUE_LINE,
@@ -363,8 +366,9 @@ def _quarters_of(start: date | None, end: date) -> int:
     return round(((end - start).days + 1) / 91.31) if start else 0
 
 
-def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]]:
-    """cell index -> its sources (accession, element, value, end, quarters, net?) for the cells with a combined line."""
+def _capex_sources(conn, cells: list[dict]) -> list[list[dict]]:
+    """Per cell, its source lines: accession, element, value, end, quarters, the face captions of the cash flow
+    statement ('captions'), those that are the filing's own words ('printed') and the cited id."""
     fact_ids = sorted({i for c in cells for i in c.get("source_fact_ids") or []})
     value_ids = sorted({i for c in cells for i in c.get("source_value_ids") or []})
     facts, values = {}, {}
@@ -378,7 +382,7 @@ def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]
             """,
             (fact_ids,),
         ).fetchall():
-            facts[i] = (acc, tag, value, end, _quarters_of(start, end))
+            facts[i] = (acc, tag, value, end, _quarters_of(start, end), "fact", i)
     if value_ids:
         for i, acc, tag, value, ddate, qtrs in conn.execute(
             """
@@ -388,7 +392,7 @@ def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]
             """,
             (value_ids,),
         ).fetchall():
-            values[i] = (acc, tag, value, ddate, qtrs)
+            values[i] = (acc, tag, value, ddate, qtrs, "value", i)
     sources = [
         [facts[i] for i in c.get("source_fact_ids") or [] if i in facts]
         + [values[i] for i in c.get("source_value_ids") or [] if i in values]
@@ -396,11 +400,14 @@ def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]
     ]
     accessions = sorted({s[0] for row in sources for s in row})
     if not accessions:
-        return {}
+        return [[] for _ in cells]
     captions: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for acc, tag, label in conn.execute(
+    printed: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for acc, tag, label, own_words in conn.execute(
         """
-        select f.accession, t.tag, l.plabel from fsn.filing f
+        select f.accession, t.tag, l.plabel,
+               t.custom or lower(btrim(l.plabel)) is distinct from lower(btrim(t.tlabel))
+          from fsn.filing f
           join fsn.line l on l.filing_id = f.id and l.stmt = 'CF' and not l.inpth
           join fsn.tag t on t.id = l.tag_id
          where f.accession = any(%s) and t.tag = any(%s)
@@ -408,12 +415,13 @@ def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]
         (accessions, sorted({s[1] for row in sources for s in row})),
     ).fetchall():
         captions[(acc, tag)].add(label or "")
-    out = {}
-    for i, row in enumerate(sources):
+        if label and own_words:
+            printed[(acc, tag)].add(label)
+    out = []
+    for row in sources:
         items = []
-        for acc, tag, value, end, qtrs in row:
-            labels = captions.get((acc, tag), set())
-            # net only when every face caption of the element in that filing nets the two sides
+        for acc, tag, value, end, qtrs, kind, source_id in row:
+            read = FILING_READ_CAPTIONS.get((acc, tag))
             items.append(
                 {
                     "acc": acc,
@@ -421,9 +429,27 @@ def _net_sources(conn, cells: list[dict], periods: dict) -> dict[int, list[dict]
                     "value": value,
                     "end": end,
                     "qtrs": qtrs,
-                    "captions": sorted(labels),
-                    "net": bool(labels) and all(map(capex_net_of_disposals, labels)),
+                    "kind": kind,
+                    "id": source_id,
+                    "captions": sorted(captions.get((acc, tag), ())),
+                    "printed": [read] if read else sorted(printed.get((acc, tag), ())),
                 }
+            )
+        out.append(items)
+    return out
+
+
+def _net_sources(conn, cells: list[dict]) -> dict[int, list[dict]]:
+    """cell index -> its sources, each marked 'net', for the cells with a combined line."""
+    out = {}
+    for i, items in enumerate(_capex_sources(conn, cells)):
+        for x in items:
+            read = FILING_READ_CAPTIONS.get((x["acc"], x["tag"]))
+            if read and CAPEX_CAPTION_GATE:  # landed with X275, off until then
+                x["captions"] = [read]
+            # net only when every face caption of the element in that filing nets the two sides
+            x["net"] = bool(x["captions"]) and all(
+                map(capex_net_of_disposals, x["captions"])
             )
         if any(x["net"] for x in items):
             out[i] = items
@@ -556,7 +582,7 @@ def capex_net_verdicts(
     purchases. how: 'printed' | 'caption' | 'note' (replacement holds the fields to serve) or 'held' (None).
     A derived quarter is rebuilt from EVERY input filing of its subtraction, each with its own period's figures.
     A cell whose filing is not in the FSN store, or whose caption is not the filing's printed one, is left alone."""
-    hit = _net_sources(conn, cells, periods)
+    hit = _net_sources(conn, cells)
     if not hit:
         return {}
     lines = _printed_lines(
@@ -628,6 +654,71 @@ def capex_net_verdicts(
     return out
 
 
+# X275 landing: off until the population count is reviewed. A sum without its non-capex line is a DERIVED figure and, as
+# with CAPEX_NET_SERVE_DERIVED, is not served until every lane can derive it: until then the cell holds.
+CAPEX_CAPTION_GATE = False
+CAPEX_CAPTION_SERVE_DERIVED = False
+
+
+def _without_lines(
+    cell: dict, items: list[dict], bad: list[dict], quarters: int
+) -> tuple[dict, list[dict]] | None:
+    """The cell less its non-capex lines: (fields to serve, the lines kept). None: the cell is not the plain signed sum
+    of its cited lines, a kept line has no printed capex caption, or nothing positive is left."""
+    legs = sorted({(x["end"], x["qtrs"]) for x in items})
+    signs = period_signs(quarters, legs)
+    kept = [x for x in items if x not in bad]
+    if signs is None or not kept or any(not x["printed"] for x in kept):
+        return None
+    sign = dict(zip(legs, signs))
+
+    def total(rows: list[dict]) -> Decimal:
+        return sum((sign[x["end"], x["qtrs"]] * x["value"] for x in rows), Decimal(0))
+
+    value = total(kept)
+    if cell.get("value") != total(items) or value <= 0:
+        return None
+    note = "capex lines: " + "; ".join(
+        f"{x['acc']} {x['value']} '{x['printed'][0]}'" for x in kept
+    )
+    note += "; not capex: " + "; ".join(
+        f"{x['acc']} {x['value']} '{x['printed'][0]}'" for x in bad
+    )
+    return {
+        "value": value,
+        "value_source": "derived_quarter" if len(legs) > 1 else "derived_not_printed",
+        "source_fact_ids": [x["id"] for x in kept if x["kind"] == "fact"],
+        "source_value_ids": [x["id"] for x in kept if x["kind"] == "value"],
+        "serve_note": note,
+    }, kept
+
+
+def capex_caption_verdicts(
+    conn: psycopg.Connection, cells: list[dict], periods: dict
+) -> dict[int, tuple[str, dict | None, str]]:
+    """X275. cell index -> (why, replacement, how) for capex cells citing a line whose printed caption is not
+    capex-type. how: 'derived' (replacement: the sum of the other lines) or 'held' (None). A line with no printed
+    caption in the store (filing not held, not on the face, or only the element's label) is not judged."""
+    if not CAPEX_CAPTION_GATE:
+        return {}
+    out: dict[int, tuple[str, dict | None, str]] = {}
+    for i, items in enumerate(_capex_sources(conn, cells)):
+        bad = [
+            x
+            for x in items
+            if x["printed"] and not any(map(capex_type_caption, x["printed"]))
+        ]
+        if not bad:
+            continue
+        why = f"the cash flow line of {bad[0]['acc']} reads '{bad[0]['printed'][0]}'"
+        out[i] = (why, None, "held")
+        start, end, _ = periods[cells[i]["period_id"]]
+        rest = _without_lines(cells[i], items, bad, _quarters_of(start, end))
+        if rest and CAPEX_CAPTION_SERVE_DERIVED:
+            out[i] = (why, rest[0], "derived")
+    return out
+
+
 def apply_print_gates(
     conn: psycopg.Connection,
     company_id: int,
@@ -677,6 +768,18 @@ def apply_print_gates(
         else:
             refused[capex[k]] = (CAPEX_NET_OF_DISPOSALS, why)
             stats["capex_net_held"] = stats.get("capex_net_held", 0) + 1
+    # X275 after X272: a net line already held or rebuilt is not judged again
+    rest = [i for i in capex if i not in refused]
+    for k, (why, replacement, how) in capex_caption_verdicts(
+        conn, [cells[i] for i in rest], periods
+    ).items():
+        if str(cells[rest[k]].get("serve_note")).startswith("gross purchases:"):
+            continue
+        if replacement:
+            cells[rest[k]].update(replacement)
+        else:
+            refused[rest[k]] = (CAPEX_CAPTION_NOT_PURCHASE, why)
+        stats[f"capex_caption_{how}"] = stats.get(f"capex_caption_{how}", 0) + 1
     wanted = {
         i: (TOTAL_TAGS[n], periods[cells[i]["period_id"]][1])
         for i, n in enumerate(base)

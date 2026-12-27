@@ -100,15 +100,15 @@ def _load_facts(
 
 def _gate_capex_net(
     conn: psycopg.Connection, rows: list[dict], capex_concept_ids: set[int]
-) -> int:
-    """X272 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
+) -> dict[str, int]:
+    """X272 and X275 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
     gross purchases the same filing prints, else is not written. A derived figure is not written here: these rows have
-    no derived marking. In place; returns the number held."""
+    no derived marking. In place; returns the number held by each rule that held any."""
     at = [
         i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids
     ]
     if not at:
-        return 0
+        return {}
     periods = {
         i: (start, end, ptype)
         for i, start, end, ptype in conn.execute(
@@ -117,19 +117,27 @@ def _gate_capex_net(
         ).fetchall()
     }
     held = set()
-    for k, (_why, replacement, _how) in print_gates.capex_net_verdicts(
-        conn, [rows[i] for i in at], periods
-    ).items():
-        if replacement and replacement.get("value_source") == "fsn_xbrl":
-            rows[at[k]].update(
-                value=replacement["value"],
-                source_fact_ids=[],
-                source_value_ids=replacement["source_value_ids"],
-            )
-        else:
-            held.add(at[k])
+    counts: dict[str, int] = {}
+    # X272 then X275: each judges the rows the one before it did not hold
+    for name, verdicts in (
+        ("capex_net_of_disposals", print_gates.capex_net_verdicts),
+        ("capex_caption_not_purchase", print_gates.capex_caption_verdicts),
+    ):
+        left = [i for i in at if i not in held]
+        for k, (_why, replacement, _how) in verdicts(
+            conn, [rows[i] for i in left], periods
+        ).items():
+            if replacement and replacement.get("value_source") == "fsn_xbrl":
+                rows[left[k]].update(
+                    value=replacement["value"],
+                    source_fact_ids=[],
+                    source_value_ids=replacement["source_value_ids"],
+                )
+            else:
+                held.add(left[k])
+                counts[name] = counts.get(name, 0) + 1
     rows[:] = [r for i, r in enumerate(rows) if i not in held]
-    return len(held)
+    return counts
 
 
 def resolve_for_company(
@@ -207,9 +215,7 @@ def resolve_for_company(
         if not concept_resolved_any:
             stats["unresolved_concepts"] += 1
 
-    held = _gate_capex_net(conn, rows, set(capex_concept_ids))
-    if held:
-        stats["capex_net_of_disposals"] = held
+    stats.update(_gate_capex_net(conn, rows, set(capex_concept_ids)))
 
     # Delete-then-reinsert this company's rows entirely, rather than
     # upsert-only. Found live (Mapper Day 2): an upsert-only write left 3
@@ -285,6 +291,7 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
         "resolved": 0,
         "unresolved_concepts": 0,
         "capex_net_of_disposals": 0,
+        "capex_caption_not_purchase": 0,
     }
     for cik in sorted(ciks):
         totals["considered"] += 1
@@ -316,6 +323,9 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
         totals["resolved"] += stats["resolved"]
         totals["unresolved_concepts"] += stats["unresolved_concepts"]
         totals["capex_net_of_disposals"] += stats.get("capex_net_of_disposals", 0)
+        totals["capex_caption_not_purchase"] += stats.get(
+            "capex_caption_not_purchase", 0
+        )
 
     if tag_map_run:
         from scrooner_pipeline.common import cell_store as cs

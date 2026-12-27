@@ -85,6 +85,90 @@ def capex_net_of_disposals(caption: str | None) -> bool:
     return bool(_PPE_ASSET.search(text) and bought and _DISPOSAL.search(text))
 
 
+# ---- capex: a counted line's LABEL must name a PP&E-type asset (Verifier v18: BAM "Other assets" 127M is not capex). One test
+# for the quarter path (scripts/slot_records/cf_da_capex_variants) and the FY resolver (line_map/tools/resolve_cf, X241).
+ASSET_NAMED = re.compile(
+    r"propert|plant|equipment|premises|capital|construction|building|land\b|vessel|aircraft|fleet|\brigs?\b|tower|software|"
+    r"leas|rental|drilling|completion|\bwells?\b|gathering|water|facilit|infrastructure|network|fixed asset|instrument|tooling|"
+    r"\bstores?\b|restaurant|productive asset|capex|field service|midstream|pipeline|terminal|\bmines?\b|mineral|furniture|"
+    r"computer|technology|improvement|development|machinery|vehicle|truck|railcar|satellite|data center|\boil\b|\bgas\b|"
+    r"containers|revenue equipment|operating assets|renewals and replacements|turnaround|maintenance|catalyst|dry.?dock",
+    re.I,
+)
+
+
+def names_capex_asset(label: str | None) -> bool:
+    """True when a line's own label names a property, plant or equipment type asset."""
+    return bool(ASSET_NAMED.search(label or ""))
+
+
+# X275 (2026-12-27): a line is capex only when its PRINTED caption is capex-type; the element never makes it capex
+# (IVT's 'Other liabilities' tagged PaymentsForProceedsFromProductiveAssets; Ambow's 'Purchase of other non-current
+# assets' tagged PaymentsToAcquireOtherProductiveAssets).
+CAPEX_CAPTION_NOT_PURCHASE = "capex_caption_not_purchase"
+# words that hold a word of ASSET_NAMED and name no asset, and lease financing
+_NO_ASSET_WORDS = re.compile(
+    r"return (of|on) capital|working capital|capital stock|capital contributions?|contributions? (of|to) capital|"
+    r"other real estate( owned)?|(principal |payments? (on|of|under) )[\w ,-]*leases?( obligations?| liabilit\w+)?|"
+    r"(capital|finance) lease (obligations?|liabilit\w+|payments?)"
+)
+# money put into an entity or a security, not spent on an asset
+_NOT_OWN_ASSET = re.compile(
+    r"\b(invest\w*|contributions?|advances?|distributions?)\b[\w ,'-]{0,40}?"
+    r"\b(joint ventures?|unconsolidated|securit(y|ies)|partnerships?|affiliates?)\b"
+)
+_ONLY_SOLD = re.compile(
+    r"^\W*((gross |cash |net )?proceeds\b|(net )?sales? of\b|dispositions?\b)"
+)
+# A caption read in the filing's printed document where FSN stores only the element's taxonomy label (FILING-CHECKED,
+# 2026-12-27: each filing's statement of cash flows). All are PaymentsForProceedsFromProductiveAssets lines.
+# InvenTrust: the 10-Qs' HTML. First Interstate and Radian: .runs/2026-12-27-x272-caption-unread-readings.json.
+FILING_READ_CAPTIONS = {
+    (accession, "PaymentsForProceedsFromProductiveAssets"): caption
+    for accession, caption in (
+        ("0001307748-14-000015", "Other (assets) liabilities"),
+        ("0001307748-14-000018", "Other liabilities (assets)"),
+        ("0001307748-14-000021", "Other liabilities (assets)"),
+        ("0001307748-15-000012", "Other liabilities"),
+        ("0001307748-15-000016", "Other liabilities"),
+        ("0001307748-15-000022", "Other liabilities"),
+        ("0001307748-16-000059", "Other (assets) liabilities"),
+        ("0000860413-22-000134", "Capital expenditures, net of sales"),
+        ("0000860413-22-000191", "Capital expenditures, net of sales"),
+        ("0000860413-22-000202", "Capital expenditures, net of sales"),
+        ("0000860413-23-000087", "Capital expenditures, net of sales"),
+        ("0000860413-23-000171", "Capital expenditures, net of sales"),
+        ("0000860413-23-000186", "Capital expenditures, net of sales"),
+        ("0000860413-24-000066", "Capital expenditures, net of sales"),
+        ("0000860413-24-000118", "Capital expenditures, net of sales"),
+        ("0000860413-24-000130", "Capital expenditures, net of sales"),
+        ("0000860413-25-000060", "Capital expenditures, net of sales"),
+        ("0000860413-25-000117", "Capital expenditures, net of sales"),
+        ("0000860413-25-000165", "Capital expenditures, net of sales"),
+        ("0000890926-21-000037", "Purchases of property and equipment"),
+        ("0000890926-21-000092", "Purchases of property and equipment"),
+    )
+}
+
+
+def capex_type_caption(caption: str | None) -> bool:
+    """True when a printed caption is capex-type (X275): it names property, equipment, real estate, software,
+    development, construction, improvements or another PP&E-type asset, and is not a sale alone, lease financing or
+    money put into an entity or security. Judge only a PRINTED caption: an element's taxonomy label is no evidence."""
+    text = " ".join((caption or "").lower().split())
+    if _NOT_OWN_ASSET.search(text):
+        return False
+    # a line that names a purchase beside the sale is a net line: X272 judges it
+    if _ONLY_SOLD.search(text) and not _PURCHASE.search(text):
+        return False
+    text = _NO_ASSET_WORDS.sub(" ", text)
+    return bool(
+        names_capex_asset(text)
+        or _PPE_ASSET.search(text)
+        or re.search(r"real estate|\bpp ?& ?e\b", text)
+    )
+
+
 # figures that are not cash paid or received: never a gross purchase or a sale proceed
 _NOT_CASH = re.compile(
     r"accru|payable|non-?cash|unpaid|not (yet )?paid|liabilit|leases?\b|included in|change in|financ|exchange|deposit|"
