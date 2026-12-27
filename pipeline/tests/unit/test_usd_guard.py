@@ -44,7 +44,7 @@ class _Cursor:
             self.rows = [(i, c.fsn[i]) for i in params["ids"] if i in c.fsn]
         elif "unnest(v.source_fact_ids)" in sql:
             self.rows = [
-                (cid, *row, *([None] if len(row) < 7 else []))
+                (cid, *row, *([None] if len(row) < 8 else []))
                 for cid in params["ids"]
                 for row in c.sources.get(cid, [])
             ]
@@ -133,11 +133,13 @@ def test_enforce_blanks_a_cad_company_and_leaves_usd_alone():
 
 
 def _unit(unit):
-    """ "cad" -> (cad, no copies); "aud=" has an equal USD copy in the filing, "usd=cad" an equal CAD copy."""
+    """ "cad" -> (cad, no copies); "aud=" has an equal USD copy in the filing, "usd=cad" an equal CAD copy; "0:usd" is a
+    fact of value zero."""
     if unit is None:
-        return None, None
-    code, sep, copy = unit.partition("=")
-    return code, (copy or "usd") if sep else None
+        return None, None, None
+    zero = unit.startswith("0:")
+    code, sep, copy = unit.removeprefix("0:").partition("=")
+    return code, (copy or "usd") if sep else None, zero
 
 
 def _sources(*values, end=None):
@@ -462,7 +464,7 @@ def test_a_value_with_no_input_located_has_nothing_to_prove_it_on():
 def test_a_trailing_ratio_dated_as_of_its_run_is_proven_on_the_newest_inputs(
     foreign, held
 ):
-    rows = [(1, "price_to_book", date(2027, 6, 1), "TTM", None, None)]
+    rows = [(1, "price_to_book", date(2027, 6, 1), "TTM", None, None, None)]
     inputs = [_input("stockholders_equity", "usd", end=date(2025, 12, 31))]
     assert _guard(USD_CO, "USD", rows, inputs, foreign) == held
 
@@ -675,7 +677,7 @@ def test_a_ttm_amount_is_traced_over_four_quarters():
             "depreciation_and_amortization_resolved",
         )
     ]
-    rows = [(1, "ebitda", quarters[-1], "TTM", None, None)]
+    rows = [(1, "ebitda", quarters[-1], "TTM", None, None, None)]
     face = ((quarters[-1], True, True),)
     assert _guard(USD_CO, "USD", rows, inputs, face) == {}
     assert _guard(USD_CO, "USD", rows, inputs[2:], face) == {UNPROVEN: [1]}
@@ -784,3 +786,70 @@ def test_a_filing_that_prints_no_dollar_breaks_the_proof(shown):
 def test_the_conflict_reason_has_a_badge():
     label = missing_reasons.reason_entry(CONFLICT)["label"]
     assert label == usd_guard.HOLD_REASONS[CONFLICT]
+
+
+@pytest.mark.parametrize(
+    "zero_units,held",
+    [(("0:cny=usd", "0:usd"), {}), (("usd",), {MIXED: [1]})],
+    ids=["zero-twin", "a-USD-amount"],
+)
+def test_a_zero_fact_in_a_second_currency_mixes_nothing(zero_units, held):
+    """Ambow FY2017 (20-F 0001144204-18-021186): capex cites 640,000 CNY and a zero tagged in both CNY and USD."""
+    inputs = [
+        _input("capex_resolved", "cny", *zero_units),
+        _input("cfo", "cny"),
+        _input("net_income", "cny"),
+    ]
+    rows = _sources((1, "fcf_gt_net_income"))
+    assert _guard(USD_CO, "USD", rows, inputs) == held
+    # the same on the value's own source facts
+    assert _guard(USD_CO, "USD", _sources((1, "gross_margin", "cny", "0:usd"))) == {}
+
+
+def _scienjoy(*more):
+    """FY net income in CNY; the pre-merger SPAC's quarters in USD."""
+    years = [date(y, 12, 31) for y in (2023, 2024, 2025)]
+    quarters = [date(2019, 3, 31), date(2019, 9, 30), date(2020, 3, 31)]
+    return [
+        *(_input("net_income_resolved", "cny", end=end) for end in years),
+        *(_input("net_income_resolved", "usd", end=q, fp="Q1") for q in quarters),
+        _input("net_income_resolved", "usd", end=date(2025, 12, 31), fp="Q4"),
+        *more,
+    ]
+
+
+@pytest.mark.parametrize("metric", ["profitable_streak_years", "dividend_growth_streak_years"])
+def test_interim_rows_a_streak_never_reads_do_not_count(metric):
+    name = "net_income" if metric.startswith("profit") else "dividends_per_share"
+    inputs = [(name, *row[1:]) for row in _scienjoy()]
+    rows = _sources((1, metric))
+    assert _guard(USD_CO, "USD", rows, inputs) == {}
+    inputs.append(_input(name, "usd", end=date(2022, 12, 31)))  # a fiscal year
+    assert _guard(USD_CO, "USD", rows, inputs) == {MIXED: [1]}
+
+
+@pytest.mark.parametrize(
+    "foreign_end,held",
+    [(date(2024, 6, 30), {}), (date(2024, 12, 31), {UNPROVEN: [1]})],
+    ids=["interim", "fiscal-year-end"],
+)
+def test_the_streak_proof_looks_at_fiscal_year_ends_only(foreign_end, held):
+    inputs = [_input("net_income", "usd", end=date(y, 12, 31)) for y in (2023, 2025)]
+    inputs.append(_input("net_income", None, end=date(2024, 12, 31)))  # no lineage
+    rows = _sources((1, "profitable_streak_years"))
+    face = ((foreign_end, True, True),)
+    assert _guard(USD_CO, "USD", rows, inputs, face) == held
+
+
+def test_a_fiscal_year_ratio_reads_the_row_of_its_own_kind():
+    """A Q4 row ending on the year end is not what the FY value read."""
+    inputs = [
+        _input("net_income", "usd"),
+        _input("cfo", "usd"),
+        _input("capex", "usd"),
+        _input("cfo", "eur", fp="Q4"),
+    ]
+    assert _guard(USD_CO, "USD", _sources((1, "fcf_gt_net_income")), inputs) == {}
+    # a balance with no row of the value's kind is still read
+    inputs = [_input("total_debt", "eur", fp="Q4")]
+    assert _guard(USD_CO, "USD", _sources((1, "zero_debt")), inputs) == {}

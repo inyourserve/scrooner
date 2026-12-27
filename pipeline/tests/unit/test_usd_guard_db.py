@@ -310,6 +310,37 @@ def test_the_face_read_on_the_real_schema(isolated_database_url, unit, line, exp
         conn.rollback()
 
 
+@pytest.mark.parametrize("value,held", [(0, 0), (1, 2)])
+def test_a_zero_fact_in_another_currency_holds_nothing_on_the_real_schema(
+    isolated_database_url, value, held
+):
+    """Cited by a value, read as a calculator input and looked at by the proof: all three reads."""
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, _, usd = _build(conn)
+        other = _company(conn, "0990100006", "cny")
+        conn.execute(
+            "update core.fact set value = %s where company_id = %s", (value, other)
+        )
+        fact = conn.execute(
+            "select id from core.fact where company_id = %s", (other,)
+        ).fetchone()[0]
+        _foreign_fact(conn, usd, "eur")
+        conn.execute(
+            "update core.fact set value = %s where company_id = %s "
+            "and unit_id = (select id from core.unit where unit_name = 'eur')",
+            (value, usd),
+        )
+        assert bool(usd_guard._face_scope(conn, [usd])) == bool(value)
+        inputs = usd_guard._company_inputs(conn, [other], ["revenue"], {}, {})
+        assert [bool(r.currencies) for r in inputs[other]["revenue"]] == [bool(value)]
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s",
+            ([fact], usd),
+        )
+        assert bool(usd_guard.enforce(conn, usd)) == bool(held)
+        conn.rollback()
+
+
 @pytest.mark.parametrize("batch_size", [1, 2, 50])
 def test_batches_hold_what_single_companies_hold_on_the_real_schema(
     isolated_database_url, batch_size
