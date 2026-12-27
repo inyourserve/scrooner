@@ -41,6 +41,7 @@ from scrooner_pipeline.common.derivation_policy import (
     q4_per_share_reason,
 )
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper import ttm_guards
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.mapper import shown_source
 
@@ -642,9 +643,41 @@ def _chain_hits(by_period: dict, needed: list[tuple[int, str]]) -> list | None:
     return hits
 
 
+def _ttm_window(
+    by_period: dict, fiscal_year: int, fiscal_period: str
+) -> tuple[Decimal | None, list[int]]:
+    """ttm.consecutive_window@1 on: the four consecutive quarters ending at this quarter, by date, through the one shared
+    window (ttm_guards.contiguous_ttm_window). A held or missing quarter holds the TTM: no YTD route."""
+    anchor = by_period.get((fiscal_year, fiscal_period))
+    if anchor is None or len(anchor) < 4:  # an undated hit cannot prove a window
+        return None, []
+    hits = getattr(by_period, "alts", None) or {k: [v] for k, v in by_period.items()}
+    rows = [
+        ttm_guards.QuarterRow(v, start, end, fp, tuple(fids))
+        for (_fy, fp), cands in hits.items()
+        if fp in QUARTER_ORDER
+        for v, fids, start, end in cands
+        if end <= anchor[3]
+    ]
+    decision = ttm_guards.contiguous_ttm_window(rows, anchor[3])
+    if not decision.ok:
+        return None, []
+    return decision.total, [f for r in reversed(decision.window) for f in r.fact_ids]
+
+
+def _no_ttm_reason(legacy: str, held: dict[str, dict]) -> str:
+    """Rule on: a TTM input (`held`: name -> its periods) that has quarters but no four consecutive ones names the rule."""
+    names = [n for n, p in held.items() if any(k[1] in QUARTER_ORDER for k in p)]
+    if names and ttm_guards.window_rule_on():
+        return ttm_guards.window_hold_reason(*names)
+    return legacy
+
+
 def _ttm_sum(
     by_period: dict, fiscal_year: int, fiscal_period: str
 ) -> tuple[Decimal | None, list[int]]:
+    if ttm_guards.window_rule_on():
+        return _ttm_window(by_period, fiscal_year, fiscal_period)
     needed = _trailing_quarters(fiscal_year, fiscal_period)
     total = Decimal(0)
     fact_ids: list[int] = []
@@ -761,7 +794,10 @@ def _compute_ttm_margins_for_company(
                     if ttm_numerator is None
                     else "revenue_sanity_resolved"
                 )
-                value, reason, fids = None, f"incomplete:{missing}", None
+                value, fids = None, None
+                reason = _no_ttm_reason(
+                    f"incomplete:{missing}", {missing: by_concept[missing]}
+                )
             elif ttm_revenue == 0:
                 value, reason, fids = None, "zero_denominator", None
             else:
@@ -920,7 +956,14 @@ def _compute_ttm_returns_for_company(
                 missing.append("cash_and_equivalents")
             roic_value, roic_reason, roic_fids = (
                 None,
-                f"incomplete:{','.join(missing)}",
+                _no_ttm_reason(
+                    f"incomplete:{','.join(missing)}",
+                    {
+                        n.removeprefix("ttm_"): by_concept[n.removeprefix("ttm_")]
+                        for n in missing
+                        if n.startswith("ttm_")
+                    },
+                ),
                 None,
             )
         else:
@@ -966,7 +1009,10 @@ def _compute_ttm_returns_for_company(
         if ttm_net_income is None or equity_hit is None:
             roe_value = None
             roe_reason = (
-                "incomplete:ttm_net_income"
+                _no_ttm_reason(
+                    "incomplete:ttm_net_income",
+                    {"net_income": by_concept["net_income"]},
+                )
                 if ttm_net_income is None
                 else "incomplete:stockholders_equity"
             )
@@ -1002,7 +1048,10 @@ def _compute_ttm_returns_for_company(
         if ttm_net_income is None or assets_hit is None:
             roa_value = None
             roa_reason = (
-                "incomplete:ttm_net_income"
+                _no_ttm_reason(
+                    "incomplete:ttm_net_income",
+                    {"net_income": by_concept["net_income"]},
+                )
                 if ttm_net_income is None
                 else "incomplete:total_assets"
             )

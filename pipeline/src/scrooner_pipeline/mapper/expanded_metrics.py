@@ -48,6 +48,7 @@ from scrooner_pipeline.mapper.rule_flags import DECISIONS, GuardDecision
 from scrooner_pipeline.mapper.price_metrics import (
     _latest_instant_fact,
     _load_shares_outstanding_fallback,
+    _dated_rows,
     _load_quarterly_facts,
     _latest_quarter,
     _ttm_sum,
@@ -151,7 +152,10 @@ def _latest_metric_value(
 
 
 def _ebitda_ttm(
-    conn: psycopg.Connection, company_id: int, ebitda_metric_id: int
+    conn: psycopg.Connection,
+    company_id: int,
+    ebitda_metric_id: int,
+    current_end: date | None = None,
 ) -> Decimal | None:
     """Sum of the 4 most recent quarterly `ebitda` metric_value rows --
     same trailing-quarter idea as price_metrics.py's TTM concepts, but
@@ -188,11 +192,15 @@ def _ebitda_ttm(
         ebitda_metric_id,
         "ebitda",
         sum((Decimal(value) for value, _end in rows), Decimal(0)),
+        current_end,
     )
 
 
 def _fcf_ttm(
-    conn: psycopg.Connection, company_id: int, fcf_metric_id: int
+    conn: psycopg.Connection,
+    company_id: int,
+    fcf_metric_id: int,
+    current_end: date | None = None,
 ) -> Decimal | None:
     """Sum of the 4 most recent quarterly `fcf` metric_value rows --
     identical shape to _ebitda_ttm above (fcf is also a metric, not a
@@ -223,6 +231,7 @@ def _fcf_ttm(
         fcf_metric_id,
         "fcf",
         sum((Decimal(value) for value, _end in rows), Decimal(0)),
+        current_end,
     )
 
 
@@ -242,6 +251,13 @@ WINDOW_CONSUMERS = {
         "ev_ebitda",
     ),
     "fcf": ("fcf_per_share", "share_repurchases_pct_fcf", "dividends_pct_fcf"),
+    "revenue": ("ebitda_margin", "ev_sales"),
+    "share_buybacks": (
+        "buyback_yield",
+        "share_repurchases_pct_fcf",
+        "total_shareholder_yield",
+    ),
+    "dividends_paid": ("dividends_pct_fcf", "total_shareholder_yield"),
 }
 AGE_CONSUMERS = {
     "share_buybacks": (
@@ -331,20 +347,60 @@ def _load_quarter_rows(
         return ttm_guards.rows_from_tuples(cur.fetchall())
 
 
+def _newest_metric_quarter_end(
+    conn: psycopg.Connection, company_id: int, metric_definition_ids: list[int]
+) -> date | None:
+    """Newest quarter these metrics have a row for, HELD (null) rows included."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select max(mv.period_end) from analytics.metric_value mv
+            where mv.company_id = %s and mv.metric_definition_id = any(%s)
+              and mv.period_label in ('Q1', 'Q2', 'Q3', 'Q4') and mv.period_end <= %s
+              and mv.period_end - mv.period_start + 1 between %s and %s
+            """,
+            (
+                company_id,
+                metric_definition_ids,
+                date.today(),
+                ttm_guards.QUARTER_MIN_DAYS,
+                ttm_guards.QUARTER_MAX_DAYS,
+            ),
+        )
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
 def _apply_window_guard(
     conn: psycopg.Connection,
     company_id: int,
     metric_definition_id: int,
     data_point: str,
     legacy: Decimal,
+    current_end: date | None = None,
 ) -> Decimal | None:
-    """RF-01: the legacy 4-row sum must be four date-contiguous quarters."""
-    mode = rule_flags.rule_mode(rule_flags.RF01_CONSECUTIVE_WINDOW)
-    if mode == rule_flags.OFF:
+    """RF-01 for a metric input (ebitda, fcf)."""
+    if rule_flags.rule_mode(rule_flags.RF01_CONSECUTIVE_WINDOW) == rule_flags.OFF:
         return legacy
-    decision = ttm_guards.contiguous_ttm_window(
-        _load_quarter_rows(conn, company_id, metric_definition_id)
+    return _guard_window(
+        company_id,
+        data_point,
+        _load_quarter_rows(conn, company_id, metric_definition_id),
+        legacy,
+        current_end,
     )
+
+
+def _guard_window(
+    company_id: int,
+    data_point: str,
+    rows: list[ttm_guards.QuarterRow],
+    legacy: Decimal | None,
+    current_end: date | None,
+) -> Decimal | None:
+    """RF-01: a TTM is the sum of the four consecutive quarters ending at the current one, else held."""
+    mode = rule_flags.rule_mode(rule_flags.RF01_CONSECUTIVE_WINDOW)
+    decision = ttm_guards.contiguous_ttm_window(rows, current_end)
     consumers = WINDOW_CONSUMERS[data_point]
     rule_id = rule_flags.RF01_CONSECUTIVE_WINDOW
     if not decision.ok:
@@ -626,7 +682,37 @@ def calculate_expanded_metrics_for_company(
         if "cash_and_equivalents" in concept_ids
         else None
     )
-    ebitda_ttm = _ebitda_ttm(conn, company_id, metric_ids["ebitda"])
+
+    def _quarters(name: str) -> dict:
+        if name not in concept_ids:
+            return {}
+        return _load_quarterly_facts(conn, company_id, concept_ids[name])
+
+    revenue_q = _quarters("revenue")
+    buybacks_q = _quarters("share_buybacks")
+    dividends_q = _quarters("dividends_paid")
+    # RF-01: the company's current quarter, from every TTM input this module sums
+    # (held metric rows included). Empty with the rule off: nothing is computed.
+    window_mode = rule_flags.rule_mode(rule_flags.RF01_CONSECUTIVE_WINDOW)
+    current_end: tuple[date | None, ...] = ()
+    if window_mode != rule_flags.OFF:
+        ends = (
+            ttm_guards.newest_quarter_end(
+                [
+                    r
+                    for s in (revenue_q, buybacks_q, dividends_q)
+                    for r in _dated_rows(s)
+                ],
+                as_of,
+            ),
+            _newest_metric_quarter_end(
+                conn,
+                company_id,
+                [metric_ids[m] for m in ("ebitda", "fcf") if m in metric_ids],
+            ),
+        )
+        current_end = (max((e for e in ends if e), default=None),)
+    ebitda_ttm = _ebitda_ttm(conn, company_id, metric_ids["ebitda"], *current_end)
     # RF-01: when the window guard (mode "on") hid the sum, say so instead of
     # the legacy "missing" wording; dependents inherit the same reason.
     _ebitda_guard = DECISIONS.reason_for(company_id, "ebitda")
@@ -677,52 +763,62 @@ def calculate_expanded_metrics_for_company(
     # implicitly via duplication, once inside the price-dependent block);
     # consolidated into one fetch each to avoid the drift risk of two
     # separate queries silently disagreeing.
-    revenue_q = (
-        _load_quarterly_facts(conn, company_id, concept_ids["revenue"])
-        if "revenue" in concept_ids
-        else {}
-    )
     revenue_anchor = _latest_quarter(revenue_q)
     revenue_ttm, _revenue_fids = (
         _ttm_sum(revenue_q, *revenue_anchor) if revenue_anchor else (None, [])
     )
     fcf_ttm = (
-        _fcf_ttm(conn, company_id, metric_ids["fcf"]) if "fcf" in metric_ids else None
+        _fcf_ttm(conn, company_id, metric_ids["fcf"], *current_end)
+        if "fcf" in metric_ids
+        else None
     )
     _fcf_guard = DECISIONS.reason_for(company_id, "fcf")
     no_fcf = _guard_reason(_fcf_guard, "fcf") if _fcf_guard else "missing:fcf_ttm"
-    buybacks_q = (
-        _load_quarterly_facts(conn, company_id, concept_ids["share_buybacks"])
-        if "share_buybacks" in concept_ids
-        else {}
-    )
     buybacks_anchor = _latest_quarter(buybacks_q)
     buybacks_ttm, _buybacks_fids = (
         _ttm_sum(buybacks_q, *buybacks_anchor) if buybacks_anchor else (None, [])
-    )
-    dividends_q = (
-        _load_quarterly_facts(conn, company_id, concept_ids["dividends_paid"])
-        if "dividends_paid" in concept_ids
-        else {}
     )
     dividends_anchor = _latest_quarter(dividends_q)
     dividends_ttm, _dividends_fids = (
         _ttm_sum(dividends_q, *dividends_anchor) if dividends_anchor else (None, [])
     )
+    if window_mode != rule_flags.OFF:
+        # RF-01 for the concept inputs: same window, same current quarter.
+        revenue_ttm, buybacks_ttm, dividends_ttm = (
+            _guard_window(company_id, name, _dated_rows(series), legacy, *current_end)
+            if series
+            else legacy
+            for name, series, legacy in (
+                ("revenue", revenue_q, revenue_ttm),
+                ("share_buybacks", buybacks_q, buybacks_ttm),
+                ("dividends_paid", dividends_q, dividends_ttm),
+            )
+        )
+    window_held = {
+        name: _guard_reason(code, name)
+        for name in ("revenue", "share_buybacks", "dividends_paid")
+        if (code := DECISIONS.reason_for(company_id, name))
+    }
+    no_revenue = window_held.get("revenue", "missing:revenue_ttm")
 
     # RF-02 v2 (W2, ttm.age_guard@2). Off by default; "dry_run" only records.
     # A buyback/dividend TTM must END at the expected period (the latest periodic
     # filing's period_of_report, +/- 7 days); a composite needs every component
     # current (or a filing-evidenced zero) on one window end. Hiding is applied
     # in mode "on" only.
-    no_buybacks = "missing:share_buybacks_ttm"
-    no_dividends = "missing:dividends_paid_ttm"
+    no_buybacks = window_held.get("share_buybacks", "missing:share_buybacks_ttm")
+    no_dividends = window_held.get("dividends_paid", "missing:dividends_paid_ttm")
     pct_fcf_block: dict[str, str | None] = {
         "share_buybacks": None,
         "dividends_paid": None,
     }
     tsy_block: str | None = None
-    tsy_parts: list[str] = []
+    # RF-01: a held component holds the composite; it is never priced as 0.
+    tsy_parts: list[str] = [
+        window_held[n].removeprefix("guard:")
+        for n in ("share_buybacks", "dividends_paid")
+        if n in window_held
+    ]
     # total_shareholder_yield is governed by its own two rules (Chief decision
     # 2026-10-22): stale/misaligned components may hide it; "no TTM at all" is
     # dry-run only (rule_flags.DRY_RUN_ONLY) and never hides anything.
@@ -812,8 +908,6 @@ def calculate_expanded_metrics_for_company(
             )
             if tsy_unev_mode == rule_flags.ON and composite.unevidenced_reason:
                 tsy_parts.append(composite.unevidenced_reason)
-        if tsy_parts:
-            tsy_block = "guard:" + ";".join(tsy_parts)
         if age_mode == rule_flags.ON:
             if comps["share_buybacks"].status in (
                 ttm_guards.STALE,
@@ -828,11 +922,14 @@ def calculate_expanded_metrics_for_company(
                 dividends_ttm = None
                 no_dividends = _guard_reason(ttm_guards.STALE_INPUT, "dividends_paid")
 
+    if tsy_parts:
+        tsy_block = "guard:" + ";".join(tsy_parts)
+
     # EBITDA Margin = EBITDA (TTM) / Revenue (TTM)
     if ebitda_ttm is None:
         rows.append(_row("ebitda_margin", None, no_ebitda))
     elif revenue_ttm is None:
-        rows.append(_row("ebitda_margin", None, "missing:revenue_ttm"))
+        rows.append(_row("ebitda_margin", None, no_revenue))
     elif revenue_ttm == 0:
         rows.append(_row("ebitda_margin", None, "zero_denominator"))
     elif abs(revenue_ttm) < REVENUE_TTM_MATERIALITY_FLOOR:
@@ -1044,7 +1141,7 @@ def calculate_expanded_metrics_for_company(
         if enterprise_value is None:
             rows.append(_row("ev_sales", None, "missing:total_debt_or_cash"))
         elif revenue_ttm is None:
-            rows.append(_row("ev_sales", None, "missing:revenue_ttm"))
+            rows.append(_row("ev_sales", None, no_revenue))
         elif revenue_ttm == 0:
             rows.append(_row("ev_sales", None, "zero_denominator"))
         else:

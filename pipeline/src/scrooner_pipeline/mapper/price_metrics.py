@@ -57,6 +57,7 @@ from scrooner_pipeline.common.derivation_policy import PER_SHARE_NOT_DERIVED_REA
 from scrooner_pipeline.common.rule_flags import rule_enabled
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.mapper import shown_source
+from scrooner_pipeline.mapper import ttm_guards
 from scrooner_pipeline.mapper.ttm import _trailing_quarters
 from scrooner_pipeline.common import fx_convert, usd_guard
 from scrooner_pipeline.common import reporting_currency as rcur
@@ -106,12 +107,15 @@ ANCHOR_FY_END_SLACK_DAYS = 7
 
 class QuarterFacts(dict):
     """(fiscal_year, fiscal_period) -> (value, fact_ids) for Q1-Q4, plus
-    `end_dates` ((fy, fp) -> period end) and `derived_keys` (quarters whose
-    canonical value has a derived core.fact source). Plain dicts (tests,
-    older callers) behave as "no dates, nothing derived"."""
+    `end_dates` ((fy, fp) -> period end), `derived_keys` (quarters whose
+    canonical value has a derived core.fact source) and `rows` (every dated
+    quarter as ((fy, fp), QuarterRow), including those that share a label:
+    what ttm.consecutive_window@1 reads). Plain dicts (tests, older callers)
+    behave as "no dates, nothing derived"."""
 
     end_dates: dict
     derived_keys: set
+    rows: list
 
 
 def _load_quarterly_facts(
@@ -123,7 +127,8 @@ def _load_quarterly_facts(
             f"""
             select p.fiscal_year, p.fiscal_period, cf.value, cf.source_fact_ids, p.end_date,
                    exists (select 1 from core.fact f
-                           where f.id = any(cf.source_fact_ids) and f.is_derived) as any_derived
+                           where f.id = any(cf.source_fact_ids) and f.is_derived) as any_derived,
+                   p.start_date
             from {shown_source.fact_relation()} cf
             join core.period p on p.id = cf.period_id
             where cf.company_id = %s and cf.canonical_concept_id = %s{shown_source.value_filter()}
@@ -132,10 +137,31 @@ def _load_quarterly_facts(
             (company_id, concept_id),
         )
         rows = cur.fetchall()
-    out = QuarterFacts(((fy, fp), (val, fids)) for fy, fp, val, fids, _e, _d in rows)
-    out.end_dates = {(fy, fp): end for fy, fp, _v, _f, end, _d in rows}
-    out.derived_keys = {(fy, fp) for fy, fp, _v, _f, _e, derived in rows if derived}
+    out = QuarterFacts(
+        ((fy, fp), (val, fids)) for fy, fp, val, fids, _e, _d, _s in rows
+    )
+    out.end_dates = {(fy, fp): end for fy, fp, _v, _f, end, _d, _s in rows}
+    out.derived_keys = {(fy, fp) for fy, fp, _v, _f, _e, derived, _s in rows if derived}
+    out.rows = [
+        ((fy, fp), ttm_guards.QuarterRow(val, start, end, fp, tuple(fids or ())))
+        for fy, fp, val, fids, end, _d, start in rows
+    ]
     return out
+
+
+def _dated_rows(series: dict, keys=None) -> list[ttm_guards.QuarterRow]:
+    """The dated quarters of a loaded series (none for a plain dict), limited to `keys` when given."""
+    return [r for k, r in getattr(series, "rows", []) if keys is None or k in keys]
+
+
+def _windowed_ttm(
+    rows: list[ttm_guards.QuarterRow], current_end: date | None
+) -> tuple[Decimal | None, list[int]]:
+    """ttm.consecutive_window@1: the four consecutive quarters ending at `current_end`, else (None, [])."""
+    decision = ttm_guards.contiguous_ttm_window(rows, current_end)
+    if not decision.ok:
+        return None, []
+    return decision.total, [f for r in reversed(decision.window) for f in r.fact_ids]
 
 
 def _load_annual_facts(
@@ -497,6 +523,16 @@ def calculate_price_metrics_for_company(
     ttm: dict[str, tuple[Decimal | None, list[int]]] = {
         name: (None, []) for name in TTM_CONCEPTS
     }
+    window_on = ttm_guards.window_rule_on()
+    window_held: set[str] = set()
+
+    def _no_ttm(name: str, legacy_reason: str) -> str:
+        return (
+            ttm_guards.window_hold_reason(name)
+            if name in window_held
+            else legacy_reason
+        )
+
     # metric_value requires non-null period dates even for an honest null.
     # A company with no vendor bar still needs six inspectable null rows, so
     # anchor them to the calculation date rather than attempting to insert
@@ -508,8 +544,29 @@ def calculate_price_metrics_for_company(
     }
     if anchor is not None:
         fy, fp = anchor
-        for name, by_quarter in quarterly.items():
-            ttm[name] = _ttm_sum(by_quarter, fy, fp)
+        if window_on:
+            # The current quarter comes from every additive series, so one held
+            # input never moves the whole window back to an older quarter.
+            dated = {
+                name: _dated_rows(per_share_original.get(name, series), set(series))
+                for name, series in quarterly.items()
+            }
+            current_end = ttm_guards.newest_quarter_end(
+                [
+                    r
+                    for name, rows_ in dated.items()
+                    if name not in PER_SHARE_TTM_CONCEPTS
+                    for r in rows_
+                ],
+                date.today(),
+            )
+            for name, rows_ in dated.items():
+                ttm[name] = _windowed_ttm(rows_, current_end)
+                if ttm[name][0] is None and quarterly[name]:
+                    window_held.add(name)
+        else:
+            for name, by_quarter in quarterly.items():
+                ttm[name] = _ttm_sum(by_quarter, fy, fp)
         if never_derive and "diluted_eps" in concept_ids:
             ttm["diluted_eps"] = _ttm_eps_at_anchor(
                 anchor,
@@ -609,7 +666,15 @@ def calculate_price_metrics_for_company(
                     _row("trailing_pe", market_cap / ni_ttm, None, mc_fids + ni_fids)
                 )
             elif eps_ttm is None:
-                rows.append(_row("trailing_pe", None, "missing:diluted_eps_ttm", []))
+                held_input = "diluted_eps" if market_cap is None else "net_income"
+                rows.append(
+                    _row(
+                        "trailing_pe",
+                        None,
+                        _no_ttm(held_input, "missing:diluted_eps_ttm"),
+                        [],
+                    )
+                )
             elif eps_ttm == 0:
                 rows.append(_row("trailing_pe", None, "zero_denominator", []))
             elif eps_ttm < 0:
@@ -626,7 +691,14 @@ def calculate_price_metrics_for_company(
         elif market_cap is None:
             rows.append(_row("trailing_pe", None, mc_reason, []))
         elif ni_ttm is None:
-            rows.append(_row("trailing_pe", None, "missing:net_income_ttm", []))
+            rows.append(
+                _row(
+                    "trailing_pe",
+                    None,
+                    _no_ttm("net_income", "missing:net_income_ttm"),
+                    [],
+                )
+            )
         elif ni_ttm == 0:
             rows.append(_row("trailing_pe", None, "zero_denominator", []))
         elif ni_ttm < 0:
@@ -641,7 +713,14 @@ def calculate_price_metrics_for_company(
         if market_cap is None:
             rows.append(_row("price_to_sales", None, mc_reason, []))
         elif rev_ttm is None:
-            rows.append(_row("price_to_sales", None, "missing:revenue_ttm", []))
+            rows.append(
+                _row(
+                    "price_to_sales",
+                    None,
+                    _no_ttm("revenue", "missing:revenue_ttm"),
+                    [],
+                )
+            )
         elif rev_ttm == 0:
             rows.append(_row("price_to_sales", None, "zero_denominator", []))
         else:
@@ -677,7 +756,12 @@ def calculate_price_metrics_for_company(
             rows.append(_row("dividend_yield", None, PER_SHARE_NOT_DERIVED_REASON, []))
         elif dps_ttm is None:
             rows.append(
-                _row("dividend_yield", None, "missing:dividends_per_share_ttm", [])
+                _row(
+                    "dividend_yield",
+                    None,
+                    _no_ttm("dividends_per_share", "missing:dividends_per_share_ttm"),
+                    [],
+                )
             )
         else:
             rows.append(_row("dividend_yield", dps_ttm / price, None, dps_fids))
@@ -688,9 +772,11 @@ def calculate_price_metrics_for_company(
         if market_cap is None:
             rows.append(_row("fcf_yield", None, mc_reason, []))
         elif cfo_ttm is None:
-            rows.append(_row("fcf_yield", None, "missing:cfo_ttm", []))
+            rows.append(_row("fcf_yield", None, _no_ttm("cfo", "missing:cfo_ttm"), []))
         elif capex_ttm is None:
-            rows.append(_row("fcf_yield", None, "missing:capex_ttm", []))
+            rows.append(
+                _row("fcf_yield", None, _no_ttm("capex", "missing:capex_ttm"), [])
+            )
         elif market_cap == 0:
             rows.append(_row("fcf_yield", None, "zero_denominator", []))
         else:
