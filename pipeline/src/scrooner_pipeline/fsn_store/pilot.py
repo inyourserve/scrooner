@@ -22,6 +22,7 @@ from typing import Any
 
 import psycopg
 
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.cell_contract import TP_QTRS, duration_class
 from scrooner_pipeline.common.fsn_dates import fsn_end_matches, nearest_month_ends
 from scrooner_pipeline.common.history_floor import HISTORY_FLOOR
@@ -403,17 +404,19 @@ def report_company(
     cols = cg.read_columns(conn, [company_id]).get(company_id, [])
     tmpl = template(sector)
     data = sel.load_company(conn, company_id)
+    currency = unit_choice.resolver_currencies(conn, [company_id])[company_id]  # X269
     cells: list[dict[str, Any]] = []
     breaks: dict[str, list[str]] = {}
     for concept, prints in sorted(data["prints"].items()):
-        unit = "USD/shares" if "eps" in concept else "USD"
+        declared = "USD/shares" if "eps" in concept else "USD"
+        unit, uom = sel.column_unit(declared, currency)
         cs = sel.select_concept(
             concept,
             prints,
             data["filings"],
             members=data["members"],
-            unit=sel.FSN_UOM.get(unit, unit),
-            derive=unit == "USD",
+            unit=uom,
+            derive=declared == "USD",
             residual_guard="revenue" in concept,
         )
         cs = sel.apply_period_rules(
@@ -423,9 +426,7 @@ def report_company(
             instant=concept in INSTANT,
         )
         cells.extend(sel.to_row(c, company_id, data["filings"], unit=unit) for c in cs)
-        s = sel._Series(
-            [p for p in prints if p.uom == sel.FSN_UOM.get(unit, unit)], data["filings"]
-        )
+        s = sel._Series([p for p in prints if p.uom == uom], data["filings"])
         if s.breaks:
             breaks[concept] = sorted(data["filings"][f].accession for f in s.breaks)
     # approved company x concept pairs served from a NOTE fact where the face prints no line
@@ -462,7 +463,9 @@ def report_company(
         sole, verified = note_pairs[concept]
         got = sel.select_note_values(
             concept,
-            sel.load_note_values(conn, company_id, concept, sole_debt=sole),
+            sel.load_note_values(
+                conn, company_id, concept, sole_debt=sole, currency=currency
+            ),
             data["filings"],
             taken,
             sole_debt=sole,

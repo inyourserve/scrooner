@@ -56,6 +56,8 @@ from typing import Any
 
 import psycopg
 import structlog
+
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.value_owner import all_owned_company_ids
 
@@ -179,6 +181,7 @@ def find_candidate_tags(
     exists to catch is specifically resolve() correctly-by-design refusing
     to pick between several near-consensus values, then first_match
     falling through to a worse tag's own authoritative-but-wrong one."""
+    foreign = unit_choice.foreign_column_ids(conn, [company_id])  # X269
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -187,10 +190,10 @@ def find_candidate_tags(
             join core.concept co on co.id = f.concept_id
             join analytics.concept_mapping cm on cm.concept_id = f.concept_id
             join analytics.canonical_concept cc on cc.id = cm.canonical_concept_id
-            where f.company_id = %s and cc.name = %s and f.period_id = %s
+            where f.company_id = %s and cc.name = %s and f.period_id = %s and f.id <> all(%s::bigint[])
             order by co.taxonomy, co.tag, f.is_authoritative desc
             """,
-            (company_id, concept_name, period_id),
+            (company_id, concept_name, period_id, foreign),
         )
         return [
             {
@@ -443,15 +446,16 @@ def _reconcile_by_mode(
 def _load_all_facts_for_tag(
     conn: psycopg.Connection, company_id: int, taxonomy: str, tag: str
 ) -> list[tuple[int, object, int]]:
+    foreign = unit_choice.foreign_column_ids(conn, [company_id])  # X269
     with conn.cursor() as cur:
         cur.execute(
             """
             select f.period_id, f.value, f.id
             from core.fact f
             join core.concept co on co.id = f.concept_id
-            where f.company_id = %s and co.taxonomy = %s and co.tag = %s
+            where f.company_id = %s and co.taxonomy = %s and co.tag = %s and f.id <> all(%s::bigint[])
             """,
-            (company_id, taxonomy, tag),
+            (company_id, taxonomy, tag, foreign),
         )
         return cur.fetchall()
 
@@ -835,6 +839,7 @@ def _load_zero_periods_by_company(
 def _load_tags_for_company(
     conn: psycopg.Connection, company_id: int, concept_name: str
 ) -> dict[tuple[str, str], dict[int, object]]:
+    foreign = unit_choice.foreign_column_ids(conn, [company_id])  # X269
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -843,9 +848,9 @@ def _load_tags_for_company(
             join core.concept co on co.id = f.concept_id
             join analytics.concept_mapping cm on cm.concept_id = f.concept_id
             join analytics.canonical_concept cc on cc.id = cm.canonical_concept_id
-            where f.company_id = %s and cc.name = %s
+            where f.company_id = %s and cc.name = %s and f.id <> all(%s::bigint[])
             """,
-            (company_id, concept_name),
+            (company_id, concept_name, foreign),
         )
         by_tag: dict[tuple[str, str], dict[int, object]] = {}
         for taxonomy, tag, period_id, value in cur.fetchall():

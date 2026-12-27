@@ -155,15 +155,3 @@ def reporting_currencies(
         if code:
             out[cid] = code
     return out
-
-
-def translated_statement_currency(periods_by_unit: Mapping[str, int]) -> str | None:
-    """The statement currency behind a US$ convenience translation: the latest annual report's anchors carry USD and
-    exactly one other currency, and that one covers strictly more periods (a translation prints the latest column or two:
-    CNY 5 periods beside USD 2). Else None. Pure."""
-    n = {currency_of_uom(u): k for u, k in periods_by_unit.items()}
-    n.pop(None, None)
-    other = [c for c in n if c != "USD"]
-    if "USD" in n and len(other) == 1 and n[other[0]] > n["USD"]:
-        return other[0]
-    return None

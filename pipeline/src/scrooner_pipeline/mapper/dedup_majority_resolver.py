@@ -35,6 +35,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.errors import safe_rollback
 
 logger = structlog.get_logger()
@@ -273,14 +274,17 @@ def resolve_majority_vote_for_concept(
     period_ids = list({p for _c, p in holes})
     facts_by_key: dict[tuple[int, int], list[tuple[int, object]]] = {}
     if period_ids:
+        foreign = unit_choice.foreign_column_ids(
+            conn, sorted({c for c, _ in holes}), tag_concept_ids
+        )  # X269
         with conn.cursor() as cur:
             cur.execute(
                 """
                 select f.company_id, f.period_id, f.id, f.value
                 from core.fact f
-                where f.period_id = any(%s) and f.concept_id = any(%s)
+                where f.period_id = any(%s) and f.concept_id = any(%s) and f.id <> all(%s::bigint[])
                 """,
-                (period_ids, tag_concept_ids),
+                (period_ids, tag_concept_ids, foreign),
             )
             for cid, pid, fid, val in cur.fetchall():
                 facts_by_key.setdefault((cid, pid), []).append((fid, val))

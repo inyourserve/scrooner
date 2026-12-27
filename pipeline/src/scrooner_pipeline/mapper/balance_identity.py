@@ -56,6 +56,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.common import unit_choice
+
 RULE_ID = "balance.identity_equity_basis@1"
 NCI_INCLUSIVE_EQUITY = (
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
@@ -403,9 +405,13 @@ def plan_identity(
                 """select distinct on (f.company_id, f.period_id, f.filing_id, f.concept_id)
                           f.company_id, f.period_id, f.filing_id, f.concept_id, f.value, f.id
                    from core.fact f
-                   where f.company_id = any(%s) and f.concept_id = any(%s)
+                   where f.company_id = any(%s) and f.concept_id = any(%s) and f.id <> all(%s::bigint[])
                    order by f.company_id, f.period_id, f.filing_id, f.concept_id, f.id desc""",
-                (part, list(tag_id.values())),
+                (
+                    part,
+                    list(tag_id.values()),
+                    unit_choice.foreign_column_ids(conn, part),
+                ),
             )
             by_filing: dict[tuple[int, int, int], dict[str, tuple[Decimal, int]]] = {}
             for cid, pid, fil, con, val, fid in cur.fetchall():

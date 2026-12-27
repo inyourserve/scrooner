@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.fsn_store.stmt_effective import (
     effective_stmt_sql,
     no_statement_amendment_sql,
@@ -870,6 +871,15 @@ NEVER_DERIVED_UNITS = ("USD/shares", "shares", "pure")
 FSN_UOM = {"USD/shares": "USD"}
 
 
+def column_unit(unit: str, currency: str) -> tuple[str, str]:
+    """(cell unit, fsn uom) of a data point declared in `unit`, at a company whose resolver column is `currency`
+    (common/unit_choice). Share counts and pure ratios are unchanged. Pure."""
+    head, sep, per = unit.partition("/")
+    if head != "USD":
+        return unit, FSN_UOM.get(unit, unit)
+    return currency + sep + per, currency
+
+
 def select_company(
     conn: psycopg.Connection,
     company_id: int,
@@ -879,16 +889,18 @@ def select_company(
     """Every mapped concept of one company as CELL-FORMAT rows. units: concept -> unit (default USD)."""
     data = load_company(conn, company_id)
     units = units or {}
+    currency = unit_choice.resolver_currencies(conn, [company_id])[company_id]  # X269
     rows: list[dict[str, Any]] = []
     for concept, prints in sorted(data["prints"].items()):
-        unit = units.get(concept, "USD")
+        declared = units.get(concept, "USD")
+        unit, uom = column_unit(declared, currency)
         cells = select_concept(
             concept,
             prints,
             data["filings"],
             members=data["members"],
-            unit=FSN_UOM.get(unit, unit),
-            derive=unit not in NEVER_DERIVED_UNITS and "eps" not in concept,
+            unit=uom,
+            derive=declared not in NEVER_DERIVED_UNITS and "eps" not in concept,
             residual_guard="revenue" in concept,
         )
         cells = apply_period_rules(
@@ -1046,9 +1058,14 @@ def select_note_values(
 
 
 def load_note_values(
-    conn: psycopg.Connection, company_id: int, concept: str, *, sole_debt: bool = False
+    conn: psycopg.Connection,
+    company_id: int,
+    concept: str,
+    *,
+    sole_debt: bool = False,
+    currency: str = "USD",
 ) -> list[NoteFact]:
-    """Non-dimensional USD facts of the concept's NOTE_TAGS for one stored company (one read);
+    """Non-dimensional facts in the company's resolver currency (USD) of the concept's NOTE_TAGS for one stored company (one read);
     with sole_debt, every interest-family tag and the face label where the tag is on a line."""
     tags = list(NOTE_TAGS.get(concept, ()))
     if sole_debt and concept == "interest_expense_resolved":
@@ -1062,9 +1079,9 @@ def load_note_values(
                  order by l.report, l.line limit 1)
         from fsn.value v join fsn.tag t on t.id = v.tag_id and not t.custom
         where v.company_id = %s and v.dim_id = 0 and v.iprx = 0 and v.coreg = ''
-          and v.uom = 'USD' and v.value is not null and t.tag = any(%s)
+          and v.uom = %s and v.value is not null and t.tag = any(%s)
         """,
-        (company_id, tags),
+        (company_id, currency, tags),
     ).fetchall()
     return [
         NoteFact(r[0], r[1], r[2], r[3], r[4], Decimal(r[5]), r[6], r[7]) for r in rows

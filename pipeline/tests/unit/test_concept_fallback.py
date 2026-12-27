@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scrooner_pipeline.mapper import cell_rules
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.mapper.concept_fallback import (
     _BALANCE_SHEET_ADJUSTMENT_TAGS,
     _find_or_create_instant_period,
@@ -365,7 +365,7 @@ class TestResolveBalanceSheetIdentityFallback:
         )
 
     def test_resolve_single_direction_issues_additive_insert_only(self, monkeypatch):
-        monkeypatch.setattr(cell_rules, "foreign_column_ids", lambda *_a, **_k: [])  # no dual-currency line here
+        monkeypatch.setattr(unit_choice, "foreign_column_ids", lambda *_a, **_k: [])  # no dual-currency line here
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         # concept_id lookups (resolved, assets, other) + adj concept_id lookup
@@ -393,7 +393,7 @@ class TestResolveBalanceSheetIdentityFallback:
         assert "do nothing" in insert_calls[0].lower()
 
     def test_resolve_all_runs_both_directions_with_correct_signs(self, monkeypatch):
-        monkeypatch.setattr(cell_rules, "foreign_column_ids", lambda *_a, **_k: [])  # no dual-currency line here
+        monkeypatch.setattr(unit_choice, "foreign_column_ids", lambda *_a, **_k: [])  # no dual-currency line here
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchone.side_effect = [

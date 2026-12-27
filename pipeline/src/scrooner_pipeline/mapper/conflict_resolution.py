@@ -49,6 +49,7 @@ from decimal import Decimal
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL_ORDERED
 from scrooner_pipeline.common.rule_flags import RULE_PERIODIC_FORM_ONLY, rule_enabled
 
@@ -192,7 +193,34 @@ def _load_conflict_groups(
             """,
             (primary_id, periodic_only, list(PERIODIC_FORMS_ALL_ORDERED)),
         )
-        return cur.fetchall()
+        groups = cur.fetchall()
+    return _drop_foreign_columns(conn, primary_id, groups)
+
+
+def _drop_foreign_columns(
+    conn: psycopg.Connection, primary_id: int, groups: list[tuple]
+) -> list[tuple]:
+    """X269: a fill never takes a foreign column. The group loses the excluded facts; a group left without two different
+    values is no conflict any more."""
+    if not groups:
+        return []
+    with conn.cursor() as cur:
+        cur.execute(
+            "select concept_id from analytics.concept_mapping where canonical_concept_id = %s and confidence != 'rejected'",
+            (primary_id,),
+        )
+        mapped = [r[0] for r in cur.fetchall()]
+    excluded = set(
+        unit_choice.foreign_column_ids(conn, sorted({g[0] for g in groups}), mapped)
+    )
+    out = []
+    for company_id, period_id, values, fact_ids, filing_dates in groups:
+        kept = [
+            row for row in zip(values, fact_ids, filing_dates) if row[1] not in excluded
+        ]
+        if len({value for value, _, _ in kept}) > 1:
+            out.append((company_id, period_id, *(list(col) for col in zip(*kept))))
+    return out
 
 
 def _load_already_resolved(

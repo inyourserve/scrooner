@@ -20,9 +20,8 @@ from typing import Any, Callable, Iterable
 
 from scrooner_pipeline.certification import display_cert as dc
 from scrooner_pipeline.certification import tag_equivalence as teq
-from scrooner_pipeline.common import reporting_currency as rcur
-from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
+from scrooner_pipeline.common.unit_choice import unit_currency
 from scrooner_pipeline.metrics.registry import (  # noqa: F401 (the resolver reads them here)
     COMBINED_INTEREST_BADGE,
     EQUITY_METHOD_BADGE as EQUITY_METHOD_BADGE,
@@ -40,122 +39,6 @@ BADGE_FLAG = "restated"  # serve_note marker; the stored display badge needs a r
 # so no top-110 canonical_fact write landed after 2026-11-30 (exception queue, 2026-12-06). The resolver's own statement_timeout
 # (900s in top100_flow.sh) stays the outer bound; the source restores it after the read.
 AUTHORITY_READ_TIMEOUT_MS = 300_000
-
-
-# ---------------------------------------------------------------------------------------------------------------------------------
-# The reporting-currency column (X269 (3), Dhairya 2026-12-27): for a dual-presentation filer the reporting-currency column wins;
-# a foreign column is never selected when the reporting-currency column exists for the same line (concept and period). Every
-# resolver that reads core.fact asks foreign_column_ids and leaves those facts out BEFORE it picks a filing, tag or vintage.
-# The twin counts even when it is not authoritative: the line is then held, never served from the foreign column.
-# ---------------------------------------------------------------------------------------------------------------------------------
-
-DUAL_CURRENCY_FACTS_SQL = """
-with dual as (
-    select distinct x.company_id, x.concept_id, x.period_id
-    from core.fact x join core.unit ux on ux.id = x.unit_id
-    where ux.unit_name ~* '^[a-z]{{3}}(/shares?)?$' and ux.unit_name !~* '^usd' and {scope}
-)
-select f.id, f.company_id, f.concept_id, f.period_id, u.unit_name
-from dual d
-join core.fact f on f.company_id = d.company_id and f.concept_id = d.concept_id and f.period_id = d.period_id
-join core.unit u on u.id = f.unit_id
-"""
-
-
-def unit_currency(unit_name: str | None) -> str | None:
-    """The currency of a money or per-share unit ('CHF', 'chf/shares' -> 'CHF'); None for shares, pure and other ratios. Pure."""
-    head, _, per = (unit_name or "").strip().upper().partition("/")
-    return rcur.currency_of_uom(head) if per in ("", "SHARE", "SHARES") else None
-
-
-def foreign_columns(
-    columns: Iterable[tuple[Any, Any, str | None]], reporting: str
-) -> set:
-    """columns: (ref, line, unit_name). The refs in another currency on a line that also has a `reporting` column. A line
-    with no reporting-currency column is left alone. Pure."""
-    cols = [(ref, line, unit_currency(u)) for ref, line, u in columns]
-    have = {line for _, line, c in cols if c == reporting}
-    return {ref for ref, line, c in cols if line in have and c not in (None, reporting)}
-
-
-ANCHOR_PERIODS_SQL = """
-select c.cid, u.unit_name, count(distinct f.period_id)
-from unnest(%(ids)s::bigint[]) as c(cid)
-cross join lateral (
-    select fl.id from core.filing fl where fl.company_id = c.cid and fl.form = any(%(forms)s)
-    order by fl.period_of_report desc nulls last, fl.filing_date desc nulls last limit 1
-) l
-cross join lateral (select * from core.fact x where x.filing_id = l.id offset 0) f
-join core.concept k on k.id = f.concept_id and k.tag = any(%(tags)s)
-join core.unit u on u.id = f.unit_id
-group by c.cid, u.unit_name
-"""
-
-
-def resolver_currencies(conn, company_ids: Iterable[int]) -> dict[int, str]:
-    """company_id -> the column a resolver keeps, for those where it is not USD: a non-USD reporter (common/usd_guard),
-    or one whose USD figures are a convenience translation beside its statement currency (printed statement currency
-    wins, X269)."""
-    ids = sorted(set(company_ids))
-    found = dict(usd_guard.non_usd_companies(conn, ids))
-    rest = [i for i in ids if i not in found]
-    periods: dict[int, dict[str, int]] = {}
-    with conn.cursor() as cur:
-        for i in range(0, len(rest), 5):
-            cur.execute(
-                ANCHOR_PERIODS_SQL,
-                {
-                    "ids": rest[i : i + 5],
-                    "forms": list(rcur.ANNUAL_FORMS),
-                    "tags": list(rcur.ANCHOR_TAGS),
-                },
-            )
-            for cid, unit, n in cur.fetchall():
-                periods.setdefault(cid, {})[unit] = n
-    for cid, by_unit in periods.items():
-        code = rcur.translated_statement_currency(by_unit)
-        if code:
-            found[cid] = code
-    return found
-
-
-def foreign_column_ids(
-    conn,
-    company_ids: Iterable[int] | None = None,
-    concept_ids: Iterable[int] | None = None,
-) -> list[int]:
-    """core.fact ids that no resolver may select (see above), for these companies and/or concepts (at least one scope).
-    The currency is read only for a company that prints a line in two currencies."""
-    scopes = {"x.company_id": company_ids, "x.concept_id": concept_ids}
-    params = {
-        c.split(".")[1]: sorted(set(v)) for c, v in scopes.items() if v is not None
-    }
-    if not params or not all(params.values()):
-        return []
-    scope = " and ".join(f"x.{k} = any(%({k})s)" for k in params)
-    with conn.cursor() as cur:
-        cur.execute(DUAL_CURRENCY_FACTS_SQL.format(scope=scope), params)
-        rows = cur.fetchall()
-    by_company: dict[int, list[tuple]] = {}
-    for fact_id, company_id, concept_id, period_id, unit_name in rows:
-        by_company.setdefault(company_id, []).append(
-            (fact_id, (concept_id, period_id), unit_name)
-        )
-    dual = {
-        c: cols
-        for c, cols in by_company.items()
-        if len({unit_currency(u) for _, _, u in cols} - {None}) > 1
-    }
-    if not dual:
-        return []
-    currency = resolver_currencies(
-        conn, dual
-    )  # a non-USD reporter keeps its own currency, everyone else USD
-    return sorted(
-        i
-        for c, cols in dual.items()
-        for i in foreign_columns(cols, currency.get(c, "USD"))
-    )
 
 
 @dataclass(frozen=True)
@@ -727,6 +610,9 @@ def authority_inputs(conn, cells: list[dict]):
                 if dd in near
                 and (x.currency is None or unit_currency(uom) == x.currency)
             ]
+            fsn_prints[k].sort(
+                key=lambda print_: print_[2]
+            )  # by fsn.value id: never by row order
     return copies, siblings, fsn_prints
 
 

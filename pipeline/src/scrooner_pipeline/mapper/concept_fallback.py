@@ -38,8 +38,8 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.errors import safe_rollback
-from scrooner_pipeline.mapper import cell_rules
 
 logger = structlog.get_logger()
 
@@ -449,7 +449,7 @@ def resolve_total_debt_components(
     for i in range(0, len(company_ids), chunk_size):
         chunk = company_ids[i : i + chunk_size]
         try:
-            foreign = cell_rules.foreign_column_ids(conn, chunk)
+            foreign = unit_choice.foreign_column_ids(conn, chunk)
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -658,7 +658,7 @@ def _foreign_ids_for_tags(conn: psycopg.Connection, tags: list[str]) -> list[int
     with conn.cursor() as cur:
         cur.execute("select id from core.concept where tag = any(%s)", (tags,))
         concept_ids = [r[0] for r in cur.fetchall()]
-    return cell_rules.foreign_column_ids(conn, concept_ids=concept_ids)
+    return unit_choice.foreign_column_ids(conn, concept_ids=concept_ids)
 
 
 def resolve_depreciation_and_amortization_max(conn: psycopg.Connection) -> int:
@@ -991,7 +991,7 @@ def resolve_balance_sheet_identity_fallback(
             (list(_BALANCE_SHEET_ADJUSTMENT_TAGS),),
         )
         adj_concept_ids = [row[0] for row in cur.fetchall()]
-        foreign = cell_rules.foreign_column_ids(conn, concept_ids=adj_concept_ids)
+        foreign = unit_choice.foreign_column_ids(conn, concept_ids=adj_concept_ids)
 
         cur.execute(
             """

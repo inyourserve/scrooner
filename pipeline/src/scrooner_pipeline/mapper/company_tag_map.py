@@ -48,7 +48,7 @@ from typing import Any
 import psycopg
 import structlog
 
-from scrooner_pipeline.common import company_rules, instance_facts
+from scrooner_pipeline.common import company_rules, instance_facts, unit_choice
 from scrooner_pipeline.common.authority import (
     FaceIndex,
     absent_part_is_zero,
@@ -261,9 +261,7 @@ def _load_fact_vintages(
     out: dict[tuple[str | None, str | None], dict[int, list[Fact]]] = defaultdict(dict)
     if not tags:
         return out
-    from scrooner_pipeline.mapper import cell_rules as _cr
-
-    foreign = _cr.foreign_column_ids(
+    foreign = unit_choice.foreign_column_ids(
         conn, [company_id]
     )  # X269: never a foreign column beside the reporting one
     with conn.cursor() as cur:
@@ -363,15 +361,13 @@ def _merge_predecessor_facts(conn, company_id, tags, out) -> None:
     predecessor's own core.company row whose period lies in [valid_from, valid_to], re-keyed onto THIS company's
     core.period by (start, end, type). A predecessor CIK without a core.company row has no facts in core.fact to
     read (its history needs ingestion first); nothing is invented for it. Latest filing wins on a clash."""
-    from scrooner_pipeline.mapper import cell_rules as _cr
-
     with conn.cursor() as cur:
         cur.execute(
             "select pc.id from core.company_history_source h join core.company pc on pc.cik = h.source_cik "
             "where h.company_id = %s and h.relation = 'predecessor'",
             (company_id,),
         )
-        foreign = _cr.foreign_column_ids(conn, [r[0] for r in cur.fetchall()])
+        foreign = unit_choice.foreign_column_ids(conn, [r[0] for r in cur.fetchall()])
         cur.execute(
             """
             select distinct on (c.taxonomy, c.tag, sp.id)
@@ -452,15 +448,13 @@ def _load_fsn_facts(
 
 
 def _reporting_prints(conn, company_id: int, rows: list[tuple]) -> list[tuple]:
-    """X269 on the filing's own XBRL prints (tag, id, ddate, qtrs, ..., uom last): a line is (tag, ddate, qtrs)."""
-    from scrooner_pipeline.mapper import cell_rules as _cr
-
-    columns = [(i, (r[0], r[2], r[3]), r[-1]) for i, r in enumerate(rows)]
-    if len({_cr.unit_currency(u) for _, _, u in columns} - {None}) < 2:
+    """X269 on the filing's own XBRL prints (tag, id, ddate, qtrs, value, ..., uom last): a line is (tag, ddate, qtrs)."""
+    columns = [(r[1], (r[0], r[2], r[3]), r[-1], r[4], True) for r in rows]
+    if len({u for _, _, u, _, _ in columns}) < 2:
         return rows
-    currency = _cr.resolver_currencies(conn, [company_id]).get(company_id, "USD")
-    drop = _cr.foreign_columns(columns, currency)
-    return [r for i, r in enumerate(rows) if i not in drop]
+    currency = unit_choice.resolver_currencies(conn, [company_id])[company_id]
+    drop = unit_choice.excluded_columns(columns, currency)
+    return [r for r in rows if r[1] not in drop]
 
 
 def _load_fsn_vintages(

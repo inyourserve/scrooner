@@ -28,8 +28,9 @@ already paid the cost of a stage that didn't (doc 04, CLAUDE.md).
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import unit_choice
 from scrooner_pipeline.common.errors import log_error, safe_rollback
-from scrooner_pipeline.mapper import cell_rules, company_tag_map, print_gates
+from scrooner_pipeline.mapper import company_tag_map, print_gates
 
 logger = structlog.get_logger()
 
@@ -86,7 +87,7 @@ def _load_facts(
     """(concept_id, period_id, value, fact_id) for every authoritative fact
     this company has under a mapped concept -- unmapped concepts never
     enter the picture at all. A foreign-currency column beside a reporting-currency one is left out (X269)."""
-    foreign = cell_rules.foreign_column_ids(conn, [company_id])
+    foreign = unit_choice.foreign_column_ids(conn, [company_id])
     with conn.cursor() as cur:
         cur.execute(
             """
