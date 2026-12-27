@@ -42,8 +42,9 @@ import json
 import os
 import re
 from datetime import date
+from functools import partial
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from scrooner_pipeline.company_master.status import DEREGISTRATION_FORMS
 
@@ -247,9 +248,9 @@ def detect_company(
     return rows, queue
 
 
-def load_stored(conn, ciks: list[str]) -> dict[str, dict]:
+def load_stored(conn, ciks: list[str]) -> dict[str, dict[str, Any]]:
     """cik -> {company_id, name, former_names, filings} from the database only. `filings` has the submissions keys."""
-    out = {
+    out: dict[str, dict[str, Any]] = {
         c: {"company_id": "", "name": "", "former_names": [], "filings": {}}
         for c in ciks
     }
@@ -290,7 +291,11 @@ def load_stored(conn, ciks: list[str]) -> dict[str, dict]:
     return out
 
 
-def detect_stored(stored: dict[str, dict]) -> tuple[list[dict], list[dict]]:
+def _stored_filings(filings: list[dict], cik: str) -> list[dict]:
+    return filings
+
+
+def detect_stored(stored: dict[str, dict[str, Any]]) -> tuple[list[dict], list[dict]]:
     """detect_company over load_stored: no index header, so a successor notice is always queued. Pure."""
     rows: list[dict] = []
     queue: list[dict] = []
@@ -298,7 +303,7 @@ def detect_stored(stored: dict[str, dict]) -> tuple[list[dict], list[dict]]:
         r, q = detect_company(
             v["company_id"],
             cik,
-            lambda c, v=v: v["filings"],
+            partial(_stored_filings, v["filings"]),
             lambda c, a: "",
             list(dict.fromkeys(n for n in v["former_names"] if n != v["name"])),
             current_name=v["name"],
@@ -351,10 +356,10 @@ def main(argv: list[str] | None = None) -> int:
             conn.execute("set default_transaction_read_only = on")
             conn.execute("set statement_timeout = '25s'")
             stored = load_stored(conn, ciks)
-        rows, queue = detect_stored(stored)
-        _write(out, rows, queue)
+        found, queued = detect_stored(stored)
+        _write(out, found, queued)
         print(
-            f"predecessors (stored data): {len(queue)} review-queue rows for {len(ciks)} registrants"
+            f"predecessors (stored data): {len(queued)} review-queue rows for {len(ciks)} registrants"
         )
         return 0
     ids = [int(x) for x in a.company_ids.split(",") if x.strip()]
