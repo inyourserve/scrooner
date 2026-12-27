@@ -381,7 +381,12 @@ def test_no_module_renders_currency_text_from_the_hide_class():
     """Guard: no function that uses a currency label looks at the hide class, and the user-facing screener package never
     reads hide_class at all."""
     offenders = []
+    # common/hidden_reason.py is the one mapping allowed to read the class: it picks the label from the row's evidence
+    # (test_hidden_reason.py holds it to both directions)
+    mapping = SRC / "common" / "hidden_reason.py"
     for path in SRC.rglob("*.py"):
+        if path == mapping:
+            continue
         tree = ast.parse(path.read_text())
         if "screener" in path.relative_to(SRC).parts:
             if any("hide_class" in n or n == "HC_NON_USD" for n in _names(tree)):
