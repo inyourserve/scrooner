@@ -145,6 +145,42 @@ def history_owner(predecessors: Predecessors, cik: str, period: str) -> str | No
     return next(iter(owners), None)
 
 
+def after_predecessor_windows(
+    predecessors: Predecessors, sub: dict[str, str], own_company_ciks: set[str]
+) -> bool:
+    """True for a predecessor's own filing whose period no window holds: a registrant that lives on as a subsidiary
+    after a reorganisation (Navient LLC) files for itself, and that never loads under the successor. Compared by month
+    (FSN rounds periods to month end). Not true when the successor is a co-registrant of the filing, when the filer
+    has a company row of its own, or when the filer has no predecessor window at all."""
+    cik = sub["cik"].zfill(10)
+    windows = _windows(predecessors, cik)
+    if not windows or cik in own_company_ciks:
+        return False
+    also = {c.zfill(10) for c in (sub.get("aciks") or "").split()}
+    month = (sub.get("period") or "").strip()[:6]
+    return not any(
+        s in also or (month and f[:6] <= month <= t[:6]) for s, f, t in windows
+    )
+
+
+def drop_after_windows(
+    conn: psycopg.Connection, predecessors: Predecessors, subs: dict[str, dict]
+) -> int:
+    """Removes from `subs` (accession -> sub row) the filings of after_predecessor_windows; returns how many."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select cik from core.company where cik = any(%s)",
+            (sorted({r["cik"].zfill(10) for r in subs.values()}),),
+        )
+        own = {r[0] for r in cur.fetchall()}
+    dropped = [
+        a for a, r in subs.items() if after_predecessor_windows(predecessors, r, own)
+    ]
+    for a in dropped:
+        del subs[a]
+    return len(dropped)
+
+
 def _dir_cik(predecessors: Predecessors, cik: str) -> str:
     """The company a directory belongs to: its own cik, or the one successor of a predecessor cik."""
     owners = {s for s, _, _ in _windows(predecessors, cik)}
@@ -192,6 +228,13 @@ def load_company(
         )
         return {"cik": cik, "company_id": company_id, "skipped": True}
     counts: dict[str, int] = defaultdict(int)
+    subs = {r["adsh"]: r for r in data["sub"]}
+    if dropped := drop_after_windows(conn, predecessors, subs):
+        counts["outside_predecessor_window"] = dropped
+        if not subs:
+            # nothing of this directory belongs here: delete nothing either
+            logger.warning("fsn_load.all_outside_predecessor_window", cik=cik, **counts)
+            return {"cik": cik, "company_id": company_id, "skipped": True, **counts}
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(f"set local statement_timeout = '{STATEMENT_TIMEOUT}'")
@@ -242,7 +285,6 @@ def load_company(
             )
             dim_id = {h: i for i, h in cur.fetchall()}
             # --- filings: delete this company's own, insert all (others only if absent) ---
-            subs = {r["adsh"]: r for r in data["sub"]}
             acc_sha = m.get("accession_sha256") or {}
             if increment:
                 if not bulk_missing and any(
@@ -697,6 +739,9 @@ def plan(
                 totals["errors"] += 1
                 continue
             subs = {r["adsh"]: r for r in data["sub"]}
+            totals["outside_predecessor_window"] += drop_after_windows(
+                conn, predecessors, subs
+            )
             acc_sha = m.get("accession_sha256") or {}
             held = {
                 a: (fs, sha)
