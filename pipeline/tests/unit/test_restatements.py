@@ -79,6 +79,12 @@ class RestatementCursor:
                 fact["is_authoritative"] = True
                 fact["supersedes_fact_id"] = orig_fact_id
             self._rows = []
+        elif normalized.startswith("select id from core.fact where (id = any"):
+            to_true, to_false = params
+            self._rows = [(i,) for i in to_true if not self._fact(i).get("is_authoritative", True)]
+            self._rows += [(i,) for i in to_false if self._fact(i).get("is_authoritative", True)]
+        elif "to_regclass" in normalized:
+            self._rows = [(False,)]  # the authority event's guard: no queue in this fake
         elif normalized.startswith("update core.fact set is_authoritative = false where id = any"):
             (orig_fact_ids,) = params
             for orig_fact_id in orig_fact_ids:

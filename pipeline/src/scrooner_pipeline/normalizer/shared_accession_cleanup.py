@@ -43,6 +43,7 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.cell_store import (
     BlankReason,
@@ -239,9 +240,12 @@ def apply_company(
         with conn.cursor() as cur:
             if plan.fact_ids:
                 cur.execute(
-                    "update core.fact set is_authoritative = false where id = any(%s)",
+                    "update core.fact set is_authoritative = false "
+                    "where id = any(%s) and is_authoritative returning id",
                     (plan.fact_ids,),
                 )
+                # before the citing cells are archived below
+                emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
             archived = (
                 archive_and_remove(
                     cur,
@@ -273,10 +277,15 @@ def rollback_company(conn: psycopg.Connection, image_path: Path) -> dict[str, in
         with conn.cursor() as cur:
             if fact_ids:
                 cur.execute(
-                    "update core.fact set is_authoritative = true where id = any(%s)",
+                    "update core.fact set is_authoritative = true "
+                    "where id = any(%s) and not is_authoritative returning id",
                     (fact_ids,),
                 )
+                flipped = [r[0] for r in cur.fetchall()]
+            else:
+                flipped = []
             restored = restore_run(cur, head["run_id"])
+            emit_authority_flips(cur, flipped)  # after the restored cells are back
             cur.execute(
                 "delete from analytics.cell_blank_reason where run_id = %s::uuid and company_id = %s and rule_id = %s",
                 (head["run_id"], head["company_id"], head["rule_id"]),

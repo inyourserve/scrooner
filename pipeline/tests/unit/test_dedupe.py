@@ -28,11 +28,16 @@ class DedupeCursor:
         elif "set is_authoritative = false" in normalized:
             for fact_id in params[0]:
                 self.conn.authority[fact_id] = False
+        elif "to_regclass" in normalized:
+            self._rows = [(False,)]  # the authority event's guard: no queue in this fake
         else:
             raise AssertionError(f"Unexpected SQL in dedupe test: {normalized}")
 
     def fetchall(self):
         return self._rows
+
+    def fetchone(self):
+        return self._rows[0]
 
 
 class DedupeConnection:

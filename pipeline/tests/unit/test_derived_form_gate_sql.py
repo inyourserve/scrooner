@@ -131,6 +131,9 @@ def _derive(monkeypatch, rows):
         def execute(self, *_a):
             pass
 
+        def fetchall(self):
+            return []
+
     class Conn:
         def cursor(self):
             return Cur()

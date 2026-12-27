@@ -334,6 +334,9 @@ def test_default_is_flag_off_in_the_stage_entry_point(monkeypatch):
         def fetchall(self):
             return self.rows
 
+        def fetchone(self):
+            return (False,)  # the authority event's to_regclass guard: no queue here
+
     class Conn:
         def cursor(self):
             return Cur()

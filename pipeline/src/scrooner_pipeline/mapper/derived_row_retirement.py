@@ -94,6 +94,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 from scrooner_pipeline.common import rule_flags
 from scrooner_pipeline.common.derivation_policy import (
     ITEM_302A_CUTOFF,
@@ -1932,6 +1933,7 @@ def apply_plan(
             )
             update {core}.fact f set is_authoritative = false
             from logged where f.id = logged.fact_id
+            returning f.id
             """,
             {
                 "ids": fact_ids,
@@ -1940,7 +1942,9 @@ def apply_plan(
                 "run": run_id,
             },
         )
-        stats["facts_demoted"] = cur.rowcount
+        demoted = [r[0] for r in cur.fetchall()]
+        stats["facts_demoted"] = len(demoted)
+        emit_authority_flips(cur, demoted, core=core, analytics=analytics)
     promote_ids = sorted(set(plan.promote_fact_ids))
     if promote_ids:
         cur.execute(
@@ -1958,10 +1962,13 @@ def apply_plan(
             )
             update {core}.fact f set is_authoritative = true
             from logged where f.id = logged.fact_id
+            returning f.id
             """,
             {"ids": promote_ids, "rule": plan.rule_id, "run": run_id},
         )
-        stats["facts_promoted"] = cur.rowcount
+        promoted = [r[0] for r in cur.fetchall()]
+        stats["facts_promoted"] = len(promoted)
+        emit_authority_flips(cur, promoted, core=core, analytics=analytics)
     # 2. cells
     replaces = [c for c in plan.cells if c.action == ACT_REPLACE]
     removes = [c for c in plan.cells if c.action == ACT_REMOVE]
@@ -2044,10 +2051,13 @@ def restore(
         )
         update {core}.fact f set is_authoritative = back.prior_is_authoritative
         from back where f.id = back.fact_id
+        returning f.id
         """,
         {"run": run_id},
     )
-    return {"cell_archive_rows_restored": cells, "facts_restored": cur.rowcount}
+    flipped = [r[0] for r in cur.fetchall()]
+    emit_authority_flips(cur, flipped, core=core, analytics=analytics)
+    return {"cell_archive_rows_restored": cells, "facts_restored": len(flipped)}
 
 
 # ----------------------------------------------------------- dry-run driver

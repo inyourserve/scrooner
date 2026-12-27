@@ -80,6 +80,8 @@ class _Cursor:
         return (1,)
 
     def fetchall(self):
+        if "returning fact_id" in self.conn.calls[-1][0]:
+            return []  # the promotion's returned ids: none, so no authority event
         return [("0000000001", 1), ("0000000002", 2)]
 
 

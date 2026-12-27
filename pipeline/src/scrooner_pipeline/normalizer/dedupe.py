@@ -79,6 +79,7 @@ from scrooner_pipeline.common.rule_flags import (
     rule_dry_run,
     rule_enabled,
 )
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 from scrooner_pipeline.normalizer.matching_copies import all_consistent, precision_rank
 
 logger = structlog.get_logger()
@@ -332,6 +333,7 @@ def resolve_authoritative_for_company(
                 "update core.fact set is_authoritative = false where id = any(%s)",
                 (plan.set_false,),
             )
+        emit_authority_flips(cur, plan.set_true + plan.set_false)
     conn.commit()
 
     stats = dict(plan.stats)

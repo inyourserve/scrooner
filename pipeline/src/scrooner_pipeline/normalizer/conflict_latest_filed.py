@@ -63,6 +63,7 @@ from pathlib import Path
 import psycopg
 import structlog
 
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 from scrooner_pipeline.common.errors import log_error, safe_rollback
 from scrooner_pipeline.common.authority import (
     FaceIndex,
@@ -235,6 +236,7 @@ on conflict (fact_id) do update
     set rule = excluded.rule, group_size = excluded.group_size,
         value_min = excluded.value_min, value_max = excluded.value_max,
         resolved_at = now()
+returning fact_id
 """
 
 
@@ -498,9 +500,11 @@ def apply_tag_map_promotions(conn: psycopg.Connection, plan: list[dict]) -> int:
     with conn.cursor() as cur:
         if demote:
             cur.execute(
-                "update core.fact set is_authoritative = false where id = any(%s) and is_authoritative",
+                "update core.fact set is_authoritative = false "
+                "where id = any(%s) and is_authoritative returning id",
                 (demote,),
             )
+            emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
             # Audit history stays (the table has one row per fact and no reason column): the old row is kept
             # with its numbers and its old rule wrapped into the demotion marker; a demoted fact with no row
             # gets one. Idempotent: an already-marked row is not wrapped twice.
@@ -544,6 +548,7 @@ def apply_tag_map_promotions(conn: psycopg.Connection, plan: list[dict]) -> int:
                 set rule = excluded.rule, group_size = excluded.group_size,
                     value_min = excluded.value_min, value_max = excluded.value_max,
                     resolved_at = now()
+            returning fact_id
             """,
             (
                 [p["fact_id"] for p in winners],
@@ -553,7 +558,9 @@ def apply_tag_map_promotions(conn: psycopg.Connection, plan: list[dict]) -> int:
                 [p["value_max"] for p in winners],
             ),
         )
-        return cur.rowcount
+        ids = [r[0] for r in cur.fetchall()]
+        emit_authority_flips(cur, ids)
+        return len(ids)
 
 
 def tag_map_company_ids(conn: psycopg.Connection, company_ids: list[int]) -> list[int]:
@@ -627,6 +634,7 @@ def promote_for_companies(
             },
         )
         promoted = cur.rowcount
+        emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
     conn.commit()
     return promoted + promoted_tm
 
@@ -834,10 +842,13 @@ def retire_ineligible_winners(
         for i in range(0, len(ids), 5000):
             chunk = ids[i : i + 5000]
             cur.execute(
-                "update core.fact set is_authoritative = false where id = any(%s) and is_authoritative",
+                "update core.fact set is_authoritative = false "
+                "where id = any(%s) and is_authoritative returning id",
                 (chunk,),
             )
-            demoted += cur.rowcount
+            flipped = [r[0] for r in cur.fetchall()]
+            demoted += len(flipped)
+            emit_authority_flips(cur, flipped)
             cur.execute(
                 "delete from core.fact_conflict_resolution where fact_id = any(%s)",
                 (chunk,),
@@ -906,10 +917,13 @@ def demote_non_periodic(conn: psycopg.Connection, company_ids: list[int]) -> int
             from core.filing fl
             where fl.id = f.filing_id and f.company_id = any(%s) and f.is_authoritative
               and not (fl.form = any(%s))
+            returning f.id
             """,
             (company_ids, list(AUTHORITATIVE_FORMS)),
         )
-        return cur.rowcount
+        ids = [r[0] for r in cur.fetchall()]
+        emit_authority_flips(cur, ids)
+        return len(ids)
 
 
 def plan_duplicate_authoritative(
@@ -955,10 +969,13 @@ def resolve_duplicate_authoritative(
     non_periodic = demote_non_periodic(conn, company_ids)
     winners, demote = plan_duplicate_authoritative(conn, company_ids)
     if demote:
-        conn.execute(
-            "update core.fact set is_authoritative = false where id = any(%s)",
-            (demote,),
-        )
+        with conn.cursor() as cur:
+            cur.execute(
+                "update core.fact set is_authoritative = false "
+                "where id = any(%s) and is_authoritative returning id",
+                (demote,),
+            )
+            emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
     if winners:
         conn.execute(
             """

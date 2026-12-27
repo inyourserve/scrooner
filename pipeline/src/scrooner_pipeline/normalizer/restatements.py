@@ -33,6 +33,7 @@ import psycopg
 import structlog
 
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 
 logger = structlog.get_logger()
 
@@ -167,6 +168,13 @@ def supersede_facts_for_company(conn: psycopg.Connection, company_id: int) -> di
     orig_fact_ids = [m[1] for m in matches]
 
     with conn.cursor() as cur:
+        # only real changes queue a re-resolve: a re-run over pairs already superseded flips nothing
+        cur.execute(
+            "select id from core.fact where (id = any(%s::bigint[]) and not is_authoritative) "
+            "or (id = any(%s::bigint[]) and is_authoritative)",
+            (amend_fact_ids, orig_fact_ids),
+        )
+        flipped = [r[0] for r in cur.fetchall()]
         cur.execute(
             """
             update core.fact set is_authoritative = true, supersedes_fact_id = v.orig_id
@@ -179,6 +187,7 @@ def supersede_facts_for_company(conn: psycopg.Connection, company_id: int) -> di
             "update core.fact set is_authoritative = false where id = any(%s::bigint[])",
             (orig_fact_ids,),
         )
+        emit_authority_flips(cur, flipped)
     conn.commit()
     return {"superseded_pairs": len(matches)}
 

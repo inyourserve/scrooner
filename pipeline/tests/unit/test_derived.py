@@ -16,6 +16,9 @@ class CaptureCursor:
     def __exit__(self, *_args):
         return False
 
+    def fetchall(self):
+        return []  # ids returned by the demotions: none, so no authority event
+
     def executemany(self, sql, rows):
         self.conn.batches.append((" ".join(sql.split()), [dict(row) for row in rows]))
 
@@ -647,9 +650,9 @@ def test_stale_derived_share_row_is_retired_when_the_method_declines(monkeypatch
     stats = derived.derive_q4_for_company(conn, 7)
 
     assert stats["derived"] == 0 and stats["incomplete"] == 1
-    retire = [b for b in conn.batches if "set is_authoritative = false" in b[0]]
+    retire = [b for b in conn.statements if "set is_authoritative = false" in b[0]]
     assert len(retire) == 1
-    assert "and is_derived and is_authoritative" in retire[0][0], (
+    assert "f.is_derived and f.is_authoritative" in retire[0][0], (
         "only derived rows may be touched"
     )
     assert conn.fact_rows == []

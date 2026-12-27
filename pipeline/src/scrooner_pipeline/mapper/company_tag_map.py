@@ -259,7 +259,9 @@ def _load_fact_vintages(
 ) -> dict[tuple[str | None, str | None], dict[int, list[Fact]]]:
     """(taxonomy, tag) -> period_id -> one Fact per filing, newest filing first: the authoritative copy, plus (not
     latest_only) every other filing's copy of the same value. Same source filters as _load_facts; predecessor
-    windows are not included."""
+    windows are not included. Every Fact CITES an authoritative row: another filing's copy keeps its own filing and
+    accession (the print a sum reads its parts from) but carries the authoritative row's fact_id and is_derived, and
+    is dropped when that row is not itself served (filtered filing, or not printed on its filing's face)."""
     out: dict[tuple[str | None, str | None], dict[int, list[Fact]]] = defaultdict(dict)
     if not tags:
         return out
@@ -270,11 +272,16 @@ def _load_fact_vintages(
             + core_filings_cte("co.id = %s", HAS_FACT)
             + """
             select taxonomy, tag, period_id, value, id, end_date, is_derived, filing_id, accession_number, filing_date,
-                   is_authoritative, form, period_of_report, period_type, start_date
+                   is_authoritative, form, period_of_report, period_type, start_date, auth_id
             from (
                 select c.taxonomy, c.tag, f.period_id, f.value, f.id, p.end_date, f.is_derived, f.filing_id,
                        fl.accession_number, fl.filing_date, f.is_authoritative, fl.form, fl.period_of_report,
                        p.period_type, p.start_date,
+                       case when not f.is_authoritative then (
+                           select a.id from core.fact a
+                           where a.company_id = f.company_id and a.concept_id = f.concept_id and a.unit_id = f.unit_id
+                             and a.period_id = f.period_id and a.is_authoritative and a.value = f.value
+                           order by a.id desc limit 1) end as auth_id,
                        rank() over (partition by c.taxonomy, c.tag, f.period_id
                                     order by fl.filing_date desc nulls last, f.filing_id desc) as rk
                 from core.fact f
@@ -314,6 +321,11 @@ def _load_fact_vintages(
         rows = cur.fetchall()
     # core.fact is unique per (company, tag, unit, period, filing): two values for one tag and period in one
     # filing can only come from two units. Never pick one: mark the fact ambiguous (blank downstream).
+    served = {
+        r[4]: r
+        for r in rows
+        if r[10] and (face is None or face.printed_ok(r[8], r[1], r[14], r[5], r[13]))
+    }  # the authoritative rows a cell may cite
     grouped: dict[tuple, list[tuple]] = defaultdict(list)
     for r in rows:
         # a same-value copy in a filing that does not print the period as a face column (common/authority) is no
@@ -332,6 +344,11 @@ def _load_fact_vintages(
             and not face.printed_ok(r[8], r[1], r[14], r[5], r[13])
         ):
             continue
+        if not r[10]:
+            cited = served.get(r[15])
+            if cited is None:
+                continue
+            r = (*r[:4], cited[4], r[5], cited[6], *r[7:])
         grouped[(r[0], r[1], r[2], r[7])].append(r)
     for (taxonomy, tag, period_id, _), rs in grouped.items():
         if (taxonomy, tag) not in tags:
@@ -1766,6 +1783,14 @@ def build_cells(
                 }
             )
             held_now2.add(key)
+            # a HELD cell, not only a blank: only a non-authoritative copy exists, so the value is a held null
+            stats["held"].append(
+                {
+                    "canonical_concept_id": target,
+                    "period_id": period_id,
+                    "reason": "no_authoritative_fact",
+                }
+            )
     for concept, period_id in sorted(conflicts):
         if period_id not in (periods or {}):
             continue

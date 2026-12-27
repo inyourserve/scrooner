@@ -41,6 +41,7 @@ from datetime import timedelta
 import psycopg
 import structlog
 
+from scrooner_pipeline.normalizer.authority_events import emit_authority_flips
 from scrooner_pipeline.common.derivation_policy import (
     PER_SHARE_NOT_DERIVED_REASON,
     PERIODIC_FORMS_DOMESTIC,
@@ -169,12 +170,19 @@ def _supersede_other_derived(cur, rows: list[dict]) -> None:
     """Before a derived fact is written for a key, demote the derived copies of that key that came from a DIFFERENT
     filing: one derived value per (concept, unit, period). Without it a re-derivation after a restatement left the
     old vintage's derived copy authoritative beside the new one (PANW FY2024 Q4, 2026-11-12)."""
-    cur.executemany(
-        "update core.fact set is_authoritative = false "
-        "where company_id = %(company_id)s and concept_id = %(concept_id)s and unit_id = %(unit_id)s "
-        "and period_id = %(period_id)s and is_derived and is_authoritative and filing_id <> %(filing_id)s",
-        rows,
+    cur.execute(
+        "update core.fact f set is_authoritative = false "
+        "from unnest(%s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[]) "
+        "as k(company_id, concept_id, unit_id, period_id, filing_id) "
+        "where f.company_id = k.company_id and f.concept_id = k.concept_id and f.unit_id = k.unit_id "
+        "and f.period_id = k.period_id and f.is_derived and f.is_authoritative and f.filing_id <> k.filing_id "
+        "returning f.id",
+        tuple(
+            [r[c] for r in rows]
+            for c in ("company_id", "concept_id", "unit_id", "period_id", "filing_id")
+        ),
     )
+    emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
 
 
 def _retire_derived(
@@ -204,13 +212,19 @@ def _retire_derived(
     if not params:
         return 0
     with conn.cursor() as cur:
-        cur.executemany(
-            "update core.fact set is_authoritative = false "
-            "where company_id = %(company_id)s and concept_id = %(concept_id)s "
-            "and unit_id = %(unit_id)s and period_id = %(period_id)s "
-            "and is_derived and is_authoritative",
-            params,
+        cur.execute(
+            "update core.fact f set is_authoritative = false "
+            "from unnest(%s::bigint[], %s::bigint[], %s::bigint[]) as k(concept_id, unit_id, period_id) "
+            "where f.company_id = %s and f.concept_id = k.concept_id and f.unit_id = k.unit_id "
+            "and f.period_id = k.period_id and f.is_derived and f.is_authoritative returning f.id",
+            (
+                [p["concept_id"] for p in params],
+                [p["unit_id"] for p in params],
+                [p["period_id"] for p in params],
+                company_id,
+            ),
         )
+        emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
     conn.commit()
     return len(params)
 
@@ -560,9 +574,11 @@ def derive_q4_for_company(conn: psycopg.Connection, company_id: int) -> dict:
         # being the authoritative Q4.
         with conn.cursor() as cur:
             cur.execute(
-                "update core.fact set is_authoritative = false where id = any(%s)",
+                "update core.fact set is_authoritative = false "
+                "where id = any(%s) and is_authoritative returning id",
                 (demote_fact_ids,),
             )
+            emit_authority_flips(cur, [r[0] for r in cur.fetchall()])
         conn.commit()
 
     if to_derive:
@@ -580,6 +596,21 @@ def derive_q4_for_company(conn: psycopg.Connection, company_id: int) -> dict:
         ]
         with conn.cursor() as cur:
             _supersede_other_derived(cur, rows_to_insert)
+            # the upsert below turns a retired derived row of the same key authoritative again: that is a flip
+            cur.execute(
+                "select f.id from core.fact f "
+                "join unnest(%s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[]) "
+                "as k(concept_id, unit_id, period_id, filing_id) using (concept_id, unit_id, period_id, filing_id) "
+                "where f.company_id = %s and not f.is_authoritative",
+                (
+                    [r["concept_id"] for r in rows_to_insert],
+                    [r["unit_id"] for r in rows_to_insert],
+                    [r["period_id"] for r in rows_to_insert],
+                    [r["filing_id"] for r in rows_to_insert],
+                    company_id,
+                ),
+            )
+            promoted = [r[0] for r in cur.fetchall()]
             cur.executemany(
                 """
                 insert into core.fact
@@ -591,6 +622,7 @@ def derive_q4_for_company(conn: psycopg.Connection, company_id: int) -> dict:
                 """,
                 rows_to_insert,
             )
+            emit_authority_flips(cur, promoted)
         conn.commit()
         stats["derived"] = len(rows_to_insert)
 
