@@ -120,10 +120,12 @@ where cf.company_id = any(%(ids)s) and cc.name = any(%(names)s) and coalesce(car
 FOREIGN_SOURCE_SQL = """
 with other as materialized (
     select array_agg(f.id) as ids from core.fact f
-    join core.unit u on u.id = f.unit_id
     where f.company_id = any(%(ids)s)
-      and upper(split_part(u.unit_name, '/', 1)) ~ '^[A-Z]{3}$'
-      and upper(split_part(u.unit_name, '/', 1)) not in ('USD', 'USN')
+      -- the unit ids as one array: an index condition, so only the matching facts are read from the table
+      and f.unit_id = any(array(
+          select id from core.unit
+          where upper(split_part(unit_name, '/', 1)) ~ '^[A-Z]{3}$'
+            and upper(split_part(unit_name, '/', 1)) not in ('USD', 'USN')))
 )
 select cf.company_id,
        bool_or(coalesce(cf.source_fact_ids && (select ids from other), false)
