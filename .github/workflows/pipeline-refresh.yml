@@ -161,6 +161,7 @@ jobs:
           # facts/dedupe for the largest filers (Citigroup, Duke) timed out into dead letters on 2026-12-24.
           PGOPTIONS: "-c statement_timeout=600000"
           NIGHTLY_METRICS: ${{ vars.NIGHTLY_METRICS }}
+          NIGHTLY_MAPPER: ${{ vars.NIGHTLY_MAPPER }}
         run: pipeline/scripts/reprocess_recent_filers.sh
 
   operational-gate:
