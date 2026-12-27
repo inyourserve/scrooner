@@ -2156,6 +2156,11 @@ class ReplaceWouldDropPeriods(RuntimeError):
     """A replace-style write would delete canonical_fact rows it does not rebuild."""
 
 
+# reason rows that hold a cell without a stats['held'] entry: a cell whose facts all lost authority is held, never
+# kept with a non-authoritative citation
+HELD_BLANK_CODES = frozenset({"no_authoritative_fact"})
+
+
 def assert_replace_keeps_periods(
     company_id: int,
     old_keys: set[tuple[int, int]],
@@ -2171,6 +2176,11 @@ def assert_replace_keeps_periods(
     transaction rolls back; the message and the log say which periods and why."""
     blanked = {(b.get("canonical_concept_id"), b.get("period_id")) for b in blanks}
     held_rows = blanked & {(h["canonical_concept_id"], h["period_id"]) for h in held}
+    held_rows |= {
+        (b.get("canonical_concept_id"), b.get("period_id"))
+        for b in blanks
+        if b.get("reason_code") in HELD_BLANK_CODES
+    }
     lost = old_keys - {(c["canonical_concept_id"], c["period_id"]) for c in cells}
     lost -= held_rows
     if not lost:

@@ -101,10 +101,9 @@ def test_a_replace_write_never_deletes_a_period_it_cannot_rebuild(
         c = _Company(conn)
         c.resolve()
         before = c.served()
-        # the 10-Q's fact stops being authoritative: the rebuild cannot produce that quarter any more
+        # the 10-Q's fact is gone: the rebuild cannot produce that quarter any more, and nothing explains why
         conn.execute(
-            "update core.fact set is_authoritative = false where company_id = %s and value = 110",
-            (c.db.co,),
+            "delete from core.fact where company_id = %s and value = 110", (c.db.co,)
         )
         with pytest.raises(ctm.ReplaceWouldDropPeriods, match="2026-03-31:1"):
             c.resolve()
@@ -153,3 +152,36 @@ def test_a_period_x272_newly_holds_is_written_as_a_held_row(isolated_database_ur
             "where company_id = %s and data_point_name = 'capex'",
             (db.co,),
         ).fetchall() == [(FY_END, "defect", "capex_net_of_disposals")]
+
+
+@pytest.mark.integration
+def test_a_cell_whose_fact_lost_authority_is_re_cited_or_held(isolated_database_url):
+    cited = (
+        "select p.end_date, f.is_authoritative, fl.accession_number from analytics.canonical_fact cf "
+        "join core.period p on p.id = cf.period_id join core.fact f on f.id = any(cf.source_fact_ids) "
+        "join core.filing fl on fl.id = f.filing_id where cf.company_id = %s order by 1"
+    )
+    with psycopg.connect(isolated_database_url) as conn:
+        c = _Company(conn)
+        c.resolve()
+        # the year's authority moves to a later filing's copy of the same number; the quarter keeps no authoritative copy
+        conn.execute(
+            "update core.fact set is_authoritative = false where company_id = %s",
+            (c.db.co,),
+        )
+        c.db.fact(
+            "Revenues", "2025-01-01", "2025-12-31", "400",
+            "0000000990-26-000003", "10-K/A", "2026-06-01",
+        )  # fmt: skip
+        conn.execute(
+            "update core.filing set period_of_report = %s where accession_number = '0000000990-26-000003'",
+            (FY_END,),
+        )
+        c.resolve()
+        assert conn.execute(cited, (c.db.co,)).fetchall() == [
+            (FY_END, True, "0000000990-26-000003")
+        ]
+        assert conn.execute(
+            "select period_end, reason_code from analytics.cell_blank_reason where company_id = %s",
+            (c.db.co,),
+        ).fetchall() == [(Q1_END, "no_authoritative_fact")]
