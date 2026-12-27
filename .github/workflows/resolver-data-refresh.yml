@@ -77,8 +77,13 @@ permissions:
   contents: write
   actions: write
 
+# The job `if` below skips a hop from an extract that did not succeed, but a concurrency group is taken BEFORE any `if`: such a
+# run would sit pending, and a pending run replaces an older pending one (a backlog dispatch and its queue). It gets its own
+# group instead, so it starts at once, skips every job and ends.
 concurrency:
-  group: resolver-data-refresh
+  group: >-
+    ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success'
+        && format('resolver-data-refresh-skip-{0}', github.run_id) || 'resolver-data-refresh' }}
   cancel-in-progress: false
 
 jobs:
