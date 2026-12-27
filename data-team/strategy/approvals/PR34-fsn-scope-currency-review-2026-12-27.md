@@ -87,3 +87,16 @@ Ruling on the reviewer and export readers (condition 1): apps/admin review (temp
 - Reading the reason from the row's own reason field (evidence / null reason, `reporting_currency_unverified` → UNVERIFIED_LABEL) in those two places is ENOUGH. It does not block reviewers seeing those companies, and it does not wait for the CHECK migration.
 - It must land BEFORE the drain writes the MLGO, HOLO and SJ rows, because live_export is a reason code other systems read.
 - One test per reader: an unverified row shows the unverified label, and a no-USD row still shows non-USD. Each is mutation-checked.
+
+## PR 44 (readers above 5,000 rows), head 7825226ab: PASS (approver, 2026-12-27). Meets the parse_ranks condition
+
+- One bound, cohort.rank_bound (the highest rank in the rank source), feeds parse_ranks, certification_count, the reprove ranks, the population audit and the orchestrator sweep.
+- test_parse_ranks_handles_a_list_above_5000_rows uses a built 5,283-row list. Approver run: passes. Preparer: 10 of 10 mutations caught. CI green. No writes on merge (ORCHESTRATOR_ON=false); no CSV regenerated.
+
+Ruling on the deviation: the workflow passes `--ranks all`, but the stored scope name stays "1-5000" so the watermark and rank_change rows do not reset. ACCEPTED, as a stable key. Two conditions:
+- a comment at the scope-name constant says it is a label, not a bound;
+- no report or UI shows it as a range. Where a range is shown, it is the resolved 1-rank_bound.
+
+Also accepted: `scrooner-fsn uncovered` skips the 14 rank rows excluded with "annual filings have no XBRL" (royalty trusts, EQS) and prints the count.
+
+Required before a regenerated CSV lands: on the NEW list, check that resolve never fills a rank slot left by excluded tail rows with an excluded company from the screening snapshot. That is a pre-existing path. It needs a test on a list that ends in excluded rows.
