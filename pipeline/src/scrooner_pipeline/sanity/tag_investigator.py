@@ -58,6 +58,7 @@ import psycopg
 import structlog
 from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.value_owner import all_owned_company_ids
+from scrooner_pipeline.mapper.cell_rules import authority_gate
 
 logger = structlog.get_logger()
 
@@ -520,6 +521,10 @@ from analytics.canonical_fact f
 join core.period p on p.id = f.period_id
 where f.canonical_concept_id = %(primary_id)s
   and f.company_id = %(company_id)s
+  and f.period_id != all(%(held_period_ids)s)
+  and not exists (
+      select 1 from core.fact x where x.id = any(f.source_fact_ids) and not x.is_authoritative
+  )
   and (
       p.end_date > (select max(end_date) from core.period where id = any(%(pref_period_ids)s))
       or f.value <> 0
@@ -606,6 +611,9 @@ def resolve_company_tag_preferences(
             where canonical_concept_id = %(primary_id)s
               and company_id != all(%(preferred_ids)s)
               and company_id != all(%(skip_ids)s)
+              and not exists (
+                  select 1 from core.fact x where x.id = any(source_fact_ids) and not x.is_authoritative
+              )
             on conflict (company_id, canonical_concept_id, period_id) do nothing
             """,
                 {
@@ -620,21 +628,40 @@ def resolve_company_tag_preferences(
             facts = _load_all_facts_for_tag(conn, company_id, taxonomy, tag)
             reconciled = _reconcile_by_mode(facts)
             if reconciled:
-                cur.executemany(
-                    """
-                    insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids)
-                    values (%(company_id)s, %(resolved_id)s, %(period_id)s, %(value)s, %(source_fact_ids)s)
-                    """,
+                # the mode vote counts every filing's copy; what is written passes the SAME authority gate as the
+                # tag-map write (mapper/cell_rules): never a citation of a non-authoritative fact
+                stats: dict = {}
+                cells = authority_gate(
+                    conn,
                     [
                         {
-                            "company_id": company_id,
-                            "resolved_id": resolved_id,
+                            "canonical_concept_id": resolved_id,
                             "period_id": period_id,
                             "value": value,
+                            "value_source": "sec_api",
                             "source_fact_ids": [fact_id],
+                            "source_value_ids": [],
                         }
                         for period_id, (value, fact_id) in reconciled.items()
                     ],
+                    stats,
+                )
+                held_period_ids = [h["period_id"] for h in stats["held"]]
+                if held_period_ids:
+                    logger.info(
+                        "sanity.tag_investigator.preference_held",
+                        company_id=company_id,
+                        concept=resolved_concept_name,
+                        periods=len(held_period_ids),
+                    )
+                cur.executemany(
+                    """
+                    insert into analytics.canonical_fact
+                        (company_id, canonical_concept_id, period_id, value, source_fact_ids, source_value_ids)
+                    values (%(company_id)s, %(canonical_concept_id)s, %(period_id)s, %(value)s, %(source_fact_ids)s,
+                            %(source_value_ids)s)
+                    """,
+                    [{**c, "company_id": company_id} for c in cells],
                 )
                 if concept_name not in NO_BASELINE_COPY:
                     # A company can stop filing its preferred tag. Mohawk's
@@ -658,6 +685,7 @@ def resolve_company_tag_preferences(
                             "primary_id": primary_id,
                             "company_id": company_id,
                             "pref_period_ids": list(reconciled),
+                            "held_period_ids": held_period_ids,
                         },
                     )
 

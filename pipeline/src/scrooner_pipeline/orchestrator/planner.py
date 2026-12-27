@@ -496,9 +496,11 @@ def _plan_one(
             old_versions = _strip_flag(old_versions, "proof_only")
         merged = _merge_versions(old_versions, cause, ev_versions)
         new_stage = min(old_stage, from_stage, key=stage_index)
-        if cause == "new_filing" and merged != old_versions:
+        restart = cause == "new_filing" or has_flag(ev_versions, "recompute_metrics")
+        if restart and merged != old_versions:
             # a checkpointed stage is never run again, so a queued item that already ran stage 1 would skip the new (or
-            # re-asked) filing and block again: a new filing restarts the item
+            # re-asked) filing and block again: a new filing restarts the item. So does an authority flip: a
+            # checkpointed resolve or metric stage ran on the old flags
             conn.execute(
                 "delete from ops.work_item_stage where work_item_id = %s", (wid,)
             )

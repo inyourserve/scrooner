@@ -644,7 +644,10 @@ class FlowRunner:
 
     def stage6(self, item: Item) -> StageResult:
         """A changed cell changes metrics: recompute this company's metric values from the proven cells."""
-        if not rule_enabled(SHOWN_CELL_PATH_RULE):
+        # an authority flip left metric rows citing a fact that lost authority: recompute whatever the flag says
+        if not rule_enabled(SHOWN_CELL_PATH_RULE) and not has_flag(
+            item.versions, "recompute_metrics"
+        ):
             return StageResult(
                 "skipped",
                 {

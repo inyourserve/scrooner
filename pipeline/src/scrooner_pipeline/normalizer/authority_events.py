@@ -1,4 +1,5 @@
-"""A fact's core.fact.is_authoritative changed: ask the pipeline to re-resolve the companies whose cells cite it.
+"""A fact's core.fact.is_authoritative changed: ask the pipeline to re-resolve, and recompute the metrics of, the companies
+whose canonical cells OR metric rows cite it.
 
 A canonical_fact cell cites core.fact ids. When Stage 2e (or any other writer of the flag) flips a cited fact after the
 cell was written, nothing else notices: 83 cells of companies 5808 and 1432 kept citing facts that had since lost
@@ -32,19 +33,29 @@ with flipped as (
     join {core}.company pc on pc.id = f.company_id
     join {core}.company_history_source h on h.source_cik = pc.cik and h.relation = 'predecessor'
 ), cited as (
-    select c.company_id, c.id as cell_id, s.fact_id
+    select c.company_id, c.id as cell_id, null::bigint as metric_row_id, s.fact_id
     from {analytics}.canonical_fact c
     cross join lateral unnest(c.source_fact_ids) as s(fact_id)
     join flipped f on f.id = s.fact_id
     where c.company_id in (select company_id from companies)
+    union all
+    -- metric rows cite facts too, and some cite a fact no canonical cell cites any more
+    select m.company_id, null::bigint, m.id, s.fact_id
+    from {analytics}.metric_value m
+    cross join lateral unnest(m.source_fact_ids) as s(fact_id)
+    join flipped f on f.id = s.fact_id
+    where m.company_id in (select company_id from companies)
 )
 insert into ops.pipeline_event (cik, cause, versions, versions_hash, source)
 select co.cik, 'rule_version', x.v, encode(sha256(convert_to(x.v::text, 'UTF8')), 'hex'), '{source}'
 from (
     select company_id, jsonb_build_object(
         'from_stage', 3,
+        -- stage 6 runs for this item even while serve.shown_cell_path@1 is off (orchestrator/stages.py)
+        'recompute_metrics', true,
         'authority_flip', jsonb_build_object(
-            'fact_ids', jsonb_agg(distinct fact_id), 'cells', count(distinct cell_id), 'at', now())) as v
+            'fact_ids', jsonb_agg(distinct fact_id), 'cells', count(distinct cell_id),
+            'metric_rows', count(distinct metric_row_id), 'at', now())) as v
     from cited group by company_id
 ) x
 join {core}.company co on co.id = x.company_id
@@ -69,6 +80,7 @@ def emit_authority_flips(
     cur.execute(
         "select to_regclass('ops.pipeline_event') is not null "
         f"and to_regclass('{analytics}.canonical_fact') is not null "
+        f"and to_regclass('{analytics}.metric_value') is not null "
         f"and to_regclass('{core}.company_history_source') is not null"
     )
     if not cur.fetchone()[0]:
