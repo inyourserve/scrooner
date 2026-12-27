@@ -55,7 +55,7 @@ def test_a_dash_beside_an_unclaimed_borrowing_line_stays_held():
     rows = [x.split('|') for x in f['lines'].split('~')]
     for x in rows: x[2] = str(int(x[2]) * 2)
     n = next(int(x[2]) for x in rows if x[3] == 'LongTermLineOfCredit')
-    rows.append(['BS', '2', str(n + 1), 'CustomMidcap', '1', '0', 'terseLabel', 'Midcap credit facility', '39264000'])
+    rows.append(['BS', '2', str(n + 1), 'CustomMidcap', '1', '0', 'terseLabel', 'Midcap loan', '39264000'])
     f['lines'] = '~'.join('|'.join(x) for x in rows)
     assert _row(f)['value'] == ''
 

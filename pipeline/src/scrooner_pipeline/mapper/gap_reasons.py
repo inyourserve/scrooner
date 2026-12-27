@@ -50,6 +50,7 @@ ROYALTY_UNCONFIRMED = "gap_royalty_liability_unconfirmed"
 CIP_UNSPLIT = "gap_cip_combined_line_unsplit"
 OVERDRAFT_UNKNOWN = "gap_overdraft_type_unknown"
 SEGMENT_SPLIT_UNTIED = "gap_debt_segment_split_untied"
+FACE_CAPTION_UNREAD = "gap_debt_face_caption_not_read"
 # resolver flag (its start) -> the code, for a row the resolver holds as `combined`
 HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("debt_line_without_value", DEBT_LINE_VALUE_MISSING),
@@ -60,6 +61,7 @@ HOLD_FLAGS: tuple[tuple[str, str], ...] = (
     ("cip_combined_line_unsplit", CIP_UNSPLIT),
     ("overdraft_type_unknown", OVERDRAFT_UNKNOWN),
     ("debt_segment_split_untied", SEGMENT_SPLIT_UNTIED),
+    ("face_caption_not_read", FACE_CAPTION_UNREAD),
 )
 
 # code -> what the reason text says
@@ -84,6 +86,7 @@ TEXT: dict[str, str] = {
     ROYALTY_UNCONFIRMED: "a royalty or future-revenue liability is not confirmed in full",
     CIP_UNSPLIT: "debt of consolidated investment products is combined with other liabilities and not split",
     SEGMENT_SPLIT_UNTIED: "a debt line is printed by segment only and the segments do not tie to a printed total",
+    FACE_CAPTION_UNREAD: "the printed balance sheet caption of a line that may be debt has not been read",
     OVERDRAFT_UNKNOWN: "the filing does not say whether the overdraft is a bank borrowing or outstanding checks",
 }
 GAP_CODES = frozenset(TEXT) | {ERA_UNMAPPED, NO_DOCMAP}

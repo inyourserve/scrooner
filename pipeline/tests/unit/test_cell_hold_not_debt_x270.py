@@ -34,3 +34,23 @@ def test_the_wrong_total_debt_cell_is_held(cik, accession, end, value):
     assert [(b["period_id"], b["reason_code"]) for b in stats["blanks"]] == [
         (1, "not_debt_pending_x270")
     ]
+
+
+@pytest.mark.parametrize(
+    ("cik", "end", "value"),
+    [
+        ("0001848275", date(2026, 3, 31), "637755"),
+        ("0000899460", date(2022, 12, 31), "377567000"),
+    ],
+)
+def test_the_hold_releases_on_the_filing_checked_value(cik, end, value):
+    cells = [{"canonical_concept_id": 7, "period_id": 1, "value": Decimal(value)}]
+    stats: dict = {"held": [], "blanks": []}
+    ctm.apply_cell_holds(
+        cells,
+        stats,
+        company_rules.rows("cell.hold")[cik],
+        {1: (end, end, "instant")},
+        {7: ("total_debt", "balance_sheet")},
+    )
+    assert len(cells) == 1 and stats["blanks"] == []

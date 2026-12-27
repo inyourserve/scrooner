@@ -69,14 +69,11 @@ def test_the_taxonomy_path_keeps_the_borrowing_exclusions():
         assert not total_debt.rollup_borrowing(dict(line, **change)), change
 
 
-def test_mnkd_2023_is_held_while_the_credit_facility_lines_are_unclaimed():
+def test_mnkd_2023_is_served_once_the_credit_facility_lines_are_claimed():
     r = _own('MNKD')   # 0000950170-24-021423 R3 (FILING-CHECKED): 518,637 thousand; without the three lines 476,789
-    assert r['status'] == 'combined' and r['value'] == ''
-    left = r['flags'].split('debt_incomplete_beside_royalty_sale: ')[1]
-    assert all(x in left for x in ('Midcap credit facility - current', 'Midcap credit facility - long term'))
-    assert "Mann Group convertible note" not in left   # claimed as a custom convertible notes line
-    assert 'Accrued interest' not in left
-
+    assert D(r['value']) == D('518637000'), (r['value'], r['flags'])
+    assert all(x in r['parts'] for x in ('CreditFacilityCurrent=20000000', 'CreditFacilityNoncurrent=13019000', 'ConvertibleNotesNonCurrent=8829000'))
+    assert 'AccruedInterest' not in r['parts']
 
 def test_cytk_2019_is_served_with_its_custom_convertible_notes_line():
     r = _own('CYTK')   # 0001564590-20-008694 R2 (FILING-CHECKED): 45,052 + 84,205 + 143,276 = 272,533 thousand
