@@ -74,7 +74,8 @@ _USD_TWIN = """exists (
       and lower(tu.unit_name) = 'usd' || substr(lower(u.unit_name), length(split_part(u.unit_name, '/', 1)) + 1)
 )"""
 SOURCE_UNITS_SQL = f"""
-select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name, {_USD_TWIN}
+select v.company_id, v.id, d.metric_name, v.period_end, v.period_label, u.unit_name,
+       case when lower(u.unit_name) like 'usd%%' then true else {_USD_TWIN} end
 from analytics.metric_value v
 join analytics.metric_definition d on d.id = v.metric_definition_id
 left join lateral unnest(v.source_fact_ids) s(fact_id) on true
