@@ -191,7 +191,9 @@ REVENUE_ELEMENTS = (
 )
 _BANK_PARTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
 _NAMED_REVENUE = re.compile(
-    r"^(?!CostOf)(?!.*(Cost|Expense|Deferred|Abstract))\w*(Revenue|Sales)"
+    # a gain or loss on sales of assets is not a revenue line (Rise Gold, 2026-12-27: it turned "no revenue line" into
+    # "revenue printed, not resolved")
+    r"^(?!CostOf)(?!.*(Cost|Expense|Deferred|Abstract|GainLoss|GainsLosses))\w*(Revenue|Sales)"
 )
 NOT_RESOLVED = "revenue_printed_not_resolved"
 

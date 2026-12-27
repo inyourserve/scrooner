@@ -96,8 +96,8 @@ DEFECT = {
                                           "the printed line has no fact for this column in core.fact"),
     "no_slot_record_for_filing": ("unclassified", "triage", "the filing has no slot record for this data point"),
     "no_filed_column_for_period": ("period", "period_engineer",
-                                   "no filing of the company prints this period as a column and it cannot be derived "
-                                   "from two year-to-date columns of the same fiscal year"),
+                                   "no slot rule reached this period of the expected-period calendar; whether a filing "
+                                   "prints it as a column was not checked"),
 }
 DEFAULT_DEFECT = ("unclassified", "triage", "held by a slot rule")
 

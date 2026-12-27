@@ -28,7 +28,11 @@ already paid the cost of a stage that didn't (doc 04, CLAUDE.md).
 import psycopg
 import structlog
 
+from scrooner_pipeline.common import cell_store as cs
+from scrooner_pipeline.common.cell_contract import CellKey
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.common.print_rules import CAPEX_NET_OF_DISPOSALS
+from scrooner_pipeline.common.replace_guard import assert_replace_keeps
 from scrooner_pipeline.mapper import company_tag_map, print_gates
 
 logger = structlog.get_logger()
@@ -100,15 +104,15 @@ def _load_facts(
 
 def _gate_capex_net(
     conn: psycopg.Connection, rows: list[dict], capex_concept_ids: set[int]
-) -> int:
+) -> set[tuple[int, int]]:
     """X272 on the companyfacts path: a capex row whose filing line nets property sales against purchases serves the
     gross purchases the same filing prints, else is not written. A derived figure is not written here: these rows have
-    no derived marking. In place; returns the number held."""
+    no derived marking. In place; returns the held (concept, period) keys."""
     at = [
         i for i, r in enumerate(rows) if r["canonical_concept_id"] in capex_concept_ids
     ]
     if not at:
-        return 0
+        return set()
     periods = {
         i: (start, end, ptype)
         for i, start, end, ptype in conn.execute(
@@ -128,8 +132,52 @@ def _gate_capex_net(
             )
         else:
             held.add(at[k])
+    keys = {(rows[i]["canonical_concept_id"], rows[i]["period_id"]) for i in held}
     rows[:] = [r for i, r in enumerate(rows) if i not in held]
-    return len(held)
+    return keys
+
+
+CAPEX_HOLD_RULE_ID = "mapper.resolve_capex_net@1"
+
+
+def _write_capex_holds(
+    conn: psycopg.Connection,
+    company_id: int,
+    keys: list[tuple[int, int]],
+    old: dict[tuple[int, int], tuple],
+) -> None:
+    """One reason row per capex cell this run removes and does not rewrite, at the cell's own grain."""
+    run_id = cs.start_rule_run(conn, CAPEX_HOLD_RULE_ID, "apply", "on", [])
+    with conn.cursor() as cur:
+        cur.execute(
+            "select id, name from analytics.canonical_concept where id = any(%s)",
+            (sorted({c for c, _ in keys}),),
+        )
+        names = dict(cur.fetchall())
+    cs.write_blank_reasons(
+        conn,
+        run_id,
+        [
+            cs.BlankReason(
+                key=CellKey(
+                    company_id,
+                    names[c],
+                    company_tag_map._proof_grain(*old[(c, p)]),
+                    old[(c, p)][0],
+                    old[(c, p)][1],
+                ),
+                state="defect",
+                rule_id=CAPEX_HOLD_RULE_ID,
+                reason_code=CAPEX_NET_OF_DISPOSALS,
+                defect_class="guard_hidden",
+                owner="data_engineer_l1",
+                reason_text="the cash flow line nets property sales against purchases and the gross figure is not "
+                "printed",
+                input_refs={"source": "mapper.resolve"},
+            )
+            for c, p in keys
+        ],
+    )
 
 
 def resolve_for_company(
@@ -209,7 +257,7 @@ def resolve_for_company(
 
     held = _gate_capex_net(conn, rows, set(capex_concept_ids))
     if held:
-        stats["capex_net_of_disposals"] = held
+        stats["capex_net_of_disposals"] = len(held)
 
     # Delete-then-reinsert this company's rows entirely, rather than
     # upsert-only. Found live (Mapper Day 2): an upsert-only write left 3
@@ -222,6 +270,27 @@ def resolve_for_company(
     # from a clean slate for that company, same truncate-and-reload
     # discipline the Collector already applies to raw.company_universe.
     with conn.cursor() as cur:
+        # an owned company's rows cannot be deleted here (the 0123 guard skips the statement), so it has no old rows
+        cur.execute(
+            "select f.canonical_concept_id, f.period_id, p.start_date, p.end_date, p.period_type "
+            "from analytics.canonical_fact f join core.period p on p.id = f.period_id "
+            "where f.company_id = %s and f.canonical_concept_id = any(%s) and not exists "
+            "(select 1 from analytics.company_value_owner o where o.company_id = f.company_id)",
+            (company_id, list(managed_concept_ids)),
+        )
+        old = {(c, p): (s, e, t) for c, p, s, e, t in cur.fetchall()}
+        written = {(r["canonical_concept_id"], r["period_id"]) for r in rows}
+        removed_holds = sorted((held & set(old)) - written)
+        assert_replace_keeps(
+            "mapper.resolve",
+            company_id,
+            old,
+            written,
+            removed_holds,
+            lambda key: old[key][1],
+        )
+        if removed_holds:
+            _write_capex_holds(conn, company_id, removed_holds, old)
         cur.execute(
             "delete from analytics.canonical_fact where company_id = %s and canonical_concept_id = any(%s)",
             (company_id, list(managed_concept_ids)),
@@ -269,8 +338,6 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
 
     tag_map_run: str | None = None
     if tag_map_ids:
-        from scrooner_pipeline.common import cell_store as cs
-
         tag_map_run = cs.start_rule_run(
             conn, company_tag_map.RULE_ID, "apply", "on", sorted(ciks)
         )
@@ -318,8 +385,6 @@ def resolve(conn: psycopg.Connection, ciks: set[str]) -> dict:
         totals["capex_net_of_disposals"] += stats.get("capex_net_of_disposals", 0)
 
     if tag_map_run:
-        from scrooner_pipeline.common import cell_store as cs
-
         cs.finish_rule_run(conn, tag_map_run, dict(totals))
         conn.commit()
     logger.info("resolve.done", **totals)

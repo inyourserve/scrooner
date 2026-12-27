@@ -1,7 +1,9 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
+from scrooner_pipeline.common.replace_guard import ReplaceWouldDropCells
 from scrooner_pipeline.mapper import resolve
 
 
@@ -18,6 +20,9 @@ class WriteCursor:
     def execute(self, sql, params=()):
         self.conn.executed.append((" ".join(sql.split()), params))
 
+    def fetchall(self):
+        return self.conn.old
+
     def executemany(self, sql, rows):
         self.conn.batches.append((" ".join(sql.split()), [dict(row) for row in rows]))
 
@@ -27,6 +32,11 @@ class WriteConnection:
         self.executed = []
         self.batches = []
         self.commits = 0
+        self.old = []  # the managed canonical_fact rows stored before the write
+
+    @property
+    def deletes(self):
+        return [(sql, params) for sql, params in self.executed if sql.startswith("delete")]
 
     def cursor(self):
         return WriteCursor(self)
@@ -65,7 +75,7 @@ def test_resolution_honors_tag_priority_sum_mode_and_source_lineage(monkeypatch)
     assert rows[(100, 11)]["value"] == Decimal("20")
     assert rows[(200, 10)]["value"] == Decimal("7")
     assert rows[(200, 10)]["source_fact_ids"] == [104, 105]
-    delete_sql, params = conn.executed[0]
+    [(delete_sql, params)] = conn.deletes
     assert delete_sql == "delete from analytics.canonical_fact where company_id = %s and canonical_concept_id = any(%s)"
     assert params[0] == 7
     assert set(params[1]) == managed_concept_ids
@@ -88,8 +98,22 @@ def test_delete_never_touches_a_zero_mapping_concept(monkeypatch):
 
     resolve.resolve_for_company(conn, 7, mapping_index, managed_concept_ids)
 
-    delete_sql, params = conn.executed[0]
+    [(delete_sql, params)] = conn.deletes
     assert "canonical_concept_id = any(%s)" in delete_sql
     assert 999 not in params[1]
     assert set(params[1]) == {100}
+
+
+@pytest.mark.unit
+def test_an_old_row_the_rewrite_would_lose_aborts_before_the_delete(monkeypatch):
+    """Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16."""
+    mapping_index = {100: {"combination_mode": "first_match", "mappings": [(1, 1)]}}
+    monkeypatch.setattr(resolve, "_load_facts", lambda _conn, _company, _mapped: [(1, 10, Decimal("5"), 101)])
+    conn = WriteConnection()
+    conn.old = [(100, p, date(2025, 1, 1), date(2025, 12, 31), "duration") for p in (10, 11)]
+
+    with pytest.raises(ReplaceWouldDropCells, match="mapper.resolve: company 7: 1 cells"):
+        resolve.resolve_for_company(conn, 7, mapping_index, {100})
+
+    assert conn.deletes == [] and conn.inserted_rows == []
 

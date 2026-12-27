@@ -35,6 +35,10 @@ from typing import Any
 import psycopg
 import structlog
 
+from scrooner_pipeline.common.replace_guard import (
+    assert_replace_keeps,
+    refuse_in_drain_window,
+)
 from scrooner_pipeline.common.cell_contract import (
     BLANK_STATES,
     EVIDENCE_LEVELS,
@@ -1052,6 +1056,26 @@ def _load_company(
                 valued.append(r)
             with conn.cursor() as cur:
                 cur.execute(
+                    "select f.canonical_concept_id, f.period_id, p.end_date from analytics.canonical_fact f "
+                    "join core.period p on p.id = f.period_id "
+                    "where f.company_id = %s and f.canonical_concept_id = any(%s)",
+                    (cid, scope_ids),
+                )
+                old = {(c, p): end for c, p, end in cur.fetchall()}
+                # a hold here is a 'defect' row of this file: the file states the gap and why
+                assert_replace_keeps(
+                    "normalizer.cell_loader",
+                    cid,
+                    old,
+                    {(concept_ids[r.key.data_point_name], r.period_id) for r in valued},
+                    {
+                        (concept_ids.get(r.key.data_point_name), r.period_id)
+                        for r in bound
+                        if r.state == "defect" and r.reason_code
+                    },
+                    old.__getitem__,
+                )
+                cur.execute(
                     "delete from analytics.canonical_fact where company_id = %s and canonical_concept_id = any(%s)",
                     (cid, scope_ids),
                 )
@@ -1227,6 +1251,7 @@ def restore(
     import gzip
 
     if apply:
+        refuse_in_drain_window("normalizer.cell_loader.restore")
         with conn.cursor() as cur:
             owned = owned_company_ids(cur, company_ids)
         if owned:

@@ -56,6 +56,7 @@ from typing import Any
 
 import psycopg
 import structlog
+from scrooner_pipeline.common.replace_guard import disabled_in_drain_window
 from scrooner_pipeline.common.served_names import served_name
 from scrooner_pipeline.common.value_owner import all_owned_company_ids
 
@@ -528,6 +529,7 @@ on conflict (company_id, canonical_concept_id, period_id) do nothing
 """
 
 
+@disabled_in_drain_window(int)
 def resolve_company_tag_preferences(
     conn: psycopg.Connection, concept_name: str, resolved_concept_name: str
 ) -> int:

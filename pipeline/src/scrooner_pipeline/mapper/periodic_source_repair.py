@@ -29,6 +29,7 @@ from pathlib import Path
 
 import psycopg
 
+from scrooner_pipeline.common.replace_guard import refuse_in_drain_window
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL_ORDERED
 
 CLASS_ALL_NON_PERIODIC = "all_sources_non_periodic"  # no periodic source at all
@@ -146,6 +147,7 @@ def purge_cells(
 ) -> int:
     """Delete exactly these canonical_fact rows (by id). Requires that
     backup_path already contains every id. Does not commit."""
+    refuse_in_drain_window("mapper.periodic_source_repair.purge_cells")
     ids = {c.canonical_fact_id for c in cells}
     if not ids:
         return 0

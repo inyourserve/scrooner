@@ -2,8 +2,13 @@
 (commit 10c47c55b); this is that rule as code, with one change (2026-12-27): a company with no market cap is ordered by ALL its
 periodic reports. Counting only 10-K and 10-Q left every 20-F and 40-F filer at zero, so it was never ranked at all.
 
+Membership is STICKY (ruling 2026-12-27): every member of the previous file stays, whatever its market cap or filing count
+today, unless it is in the retirement ledger (orchestrator/retirement.py, the one way out). The size cap is SOFT
+(2026-12-27): the list grows and an add is never blocked; above WARN_SIZE rows the generator warns. A member without a
+market cap today is ordered by its last known one.
+
 Order: (1) the ranked rows of shards.csv; (2) companies with a market_cap value that are in fsn.company_load or have a periodic
-report since 2015, largest first; (3) everyone else with a periodic report since 2015, most reports first; cut at 5,000.
+report since 2015, largest first; (3) everyone else with a periodic report since 2015, most reports first.
 `excluded` and `flags` are carried over from the previous file: both hold decisions made by hand since it was built.
 
 6-K is NOT counted: core.filing holds no 6-K row, so a 6-K with financial statements cannot be told from any other.
@@ -15,13 +20,15 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-SIZE = 5000
+
+WARN_SIZE = 5500  # a warning, never a cut
 SINCE = "2015-01-01"
 PERIODIC_REPORTS = ("10-K", "10-KT", "10-Q", "10-QT", "20-F", "40-F")
 HEADER = "rank,company_id,cik,ticker,name,rank_basis,mcap_bn,excluded,flags".split(",")
@@ -39,6 +46,18 @@ class Company:
     name: str
 
 
+def read_csv(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+def retired_ids(ledger: Path) -> set[int]:
+    """The companies in the retirement ledger (written only by orchestrator/retirement.py). No file: none."""
+    return {int(r["company_id"]) for r in read_csv(ledger)}
+
+
 def rank_universe(
     shards: Iterable[Mapping[str, str]],
     companies: Mapping[int, Company],
@@ -46,10 +65,14 @@ def rank_universe(
     report_counts: Mapping[int, int],
     loaded: Iterable[int],
     previous: Iterable[Mapping[str, str]] = (),
-    size: int = SIZE,
+    retired: Iterable[int] = (),
 ) -> list[dict[str, Any]]:
-    """Pure. market_caps: company_id -> (latest market cap, its period end)."""
-    before = {int(r["company_id"]): r for r in previous}
+    """Pure. market_caps: company_id -> (latest market cap, its period end). Returns every non-retired member of
+    `previous`, plus every eligible newcomer."""
+    gone = set(retired)
+    before = {
+        int(r["company_id"]): r for r in previous if int(r["company_id"]) not in gone
+    }
     out: list[dict[str, Any]] = []
 
     def add(cid, cik, ticker, name, basis, mcap_bn, excluded=""):
@@ -77,7 +100,8 @@ def rank_universe(
         )
 
     ranked = sorted(
-        (r for r in shards if r["rank"].strip()), key=lambda r: int(r["rank"])
+        (r for r in shards if r["rank"].strip() and int(r["company_id"]) not in gone),
+        key=lambda r: int(r["rank"]),
     )
     for r in ranked:
         why = f"excluded:{r['excluded']}" if r.get("excluded") else ""
@@ -92,35 +116,56 @@ def rank_universe(
         )
     used = {row["company_id"] for row in out}
     held = set(loaded) | {int(r["company_id"]) for r in shards}
-    eligible = {
+    newcomers = {
         cid
         for cid in companies
-        if cid not in used and (cid in held or report_counts.get(cid))
+        if cid not in used
+        and cid not in before
+        and cid not in gone
+        and (cid in held or report_counts.get(cid))
     }
-    capped = sorted(
-        (c for c in eligible if c in market_caps),
-        key=lambda c: (-market_caps[c][0], c),
-    )
-    for cid in capped:
-        value, end = market_caps[cid]
-        c = companies[cid]
-        add(
-            cid,
-            c.cik,
-            c.ticker,
-            c.name,
-            f"market_cap def15 period_end {end}",
-            f"{value / 10**9:.3f}",
-        )
+    caps = {
+        c: (v, f"market_cap def15 period_end {end}")
+        for c, (v, end) in market_caps.items()
+    }
+    for cid, old in before.items():
+        if cid not in caps and (old.get("mcap_bn") or "").strip():
+            caps[cid] = (
+                Decimal(old["mcap_bn"]) * 10**9,
+                "no market_cap value today; previous one kept",
+            )
+    eligible = newcomers | (set(before) - used)
+    capped = sorted((c for c in eligible if c in caps), key=lambda c: (-caps[c][0], c))
     tail = sorted(
-        (c for c in eligible if c not in market_caps and report_counts.get(c)),
-        key=lambda c: (-report_counts[c], c),
+        (
+            c
+            for c in eligible
+            if c not in caps and (c in before or report_counts.get(c))
+        ),
+        key=lambda c: (-report_counts.get(c, 0), c),
     )
-    for cid in tail:
-        c = companies[cid]
-        basis = f"no market_cap metric; ordered by periodic report count since 2015 ({report_counts[cid]})"
-        add(cid, c.cik, c.ticker, c.name, basis, "")
-    return out[:size]
+    for cid in capped + tail:
+        old = before.get(cid, {})
+        c = companies.get(cid) or Company(
+            cid, old.get("cik", ""), old.get("ticker", ""), old.get("name", "")
+        )
+        if cid in caps:
+            value, basis = caps[cid]
+            add(cid, c.cik, c.ticker, c.name, basis, f"{value / 10**9:.3f}")
+        else:
+            basis = f"no market_cap metric; ordered by periodic report count since 2015 ({report_counts.get(cid, 0)})"
+            add(cid, c.cik, c.ticker, c.name, basis, "")
+    return out
+
+
+def dropped_members(
+    previous: Iterable[Mapping[str, str]],
+    rows: Iterable[Mapping[str, Any]],
+    retired: Iterable[int],
+) -> list[Mapping[str, str]]:
+    """Members of `previous` that `rows` would drop without a retirement."""
+    kept = {int(r["company_id"]) for r in rows} | set(retired)
+    return [r for r in previous if int(r["company_id"]) not in kept]
 
 
 def read_inputs(conn: Any, forms: tuple[str, ...] = PERIODIC_REPORTS) -> dict[str, Any]:
@@ -170,19 +215,38 @@ def main(argv: list[str] | None = None) -> None:
     args.add_argument("--out", type=Path, required=True)
     args.add_argument("--shards", type=Path, default=top / "shards.csv")
     args.add_argument("--previous", type=Path, default=top / "universe_5000.csv")
+    args.add_argument("--retired", type=Path, default=top / "retired.csv")
     a = args.parse_args(argv)
+    if not a.previous.exists():
+        raise SystemExit(
+            f"--previous {a.previous} not found: membership is carried from it"
+        )
     with get_connection() as conn:
         conn.execute("set transaction read only")
         inputs = read_inputs(conn)
     with a.shards.open(newline="") as s, a.previous.open(newline="") as p:
+        previous = list(csv.DictReader(p))
+        gone = retired_ids(a.retired)
         rows = rank_universe(
-            list(csv.DictReader(s)), previous=list(csv.DictReader(p)), **inputs
+            list(csv.DictReader(s)), previous=previous, retired=gone, **inputs
+        )
+    lost = dropped_members(previous, rows, gone)
+    if lost:
+        raise SystemExit(
+            f"refused, nothing written: {len(lost)} member(s) would be dropped without a retirement "
+            f"(orchestrator/retirement.py): "
+            + ", ".join(f"{r['ticker'] or r['cik']} ({r['company_id']})" for r in lost)
         )
     with a.out.open("w", newline="") as fh:
         w = csv.DictWriter(fh, HEADER)
         w.writeheader()
         w.writerows(rows)
     print(f"{len(rows)} rows -> {a.out}")
+    if len(rows) > WARN_SIZE:
+        print(
+            f"WARNING: the list has {len(rows)} rows, above {WARN_SIZE}",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

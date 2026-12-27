@@ -17,6 +17,8 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 
+from scrooner_pipeline.common.replace_guard import refuse_in_drain_window
+
 ARCHIVE_TABLE = "canonical_fact_retired"
 
 
@@ -40,6 +42,7 @@ def archive_and_remove(
 ) -> int:
     """Copy the rows to the archive (action 'removed') and delete them.
     Returns the number removed. Ids that no longer exist are skipped."""
+    refuse_in_drain_window("mapper.canonical_archive.archive_and_remove")
     if not canonical_fact_ids:
         return 0
     cur.execute(
@@ -196,6 +199,7 @@ def restore_run(cur, run_id: str, *, schema: str = "analytics") -> int:
     """Undo one run: delete what it inserted, put back what it replaced or
     removed, stamp restored_at. Returns the number of archive rows restored.
     Restoring twice is a no-op (restored rows are skipped)."""
+    refuse_in_drain_window("mapper.canonical_archive.restore_run")
     cur.execute(
         f"""
         delete from {schema}.canonical_fact cf

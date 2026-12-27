@@ -123,6 +123,7 @@ def test_custom_tag_is_read_from_the_fsn_store_with_value_id_lineage(isolated_da
 
 @pytest.mark.integration
 def test_coverage_gate_applies_a_full_window_map_and_rolls_back_a_short_one(isolated_database_url, monkeypatch):
+    """The short map's old value is a reasoned hold, not an abort; the coverage gate still rolls that company back (Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16)."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     with psycopg.connect(isolated_database_url) as conn:
         x, co, per = _setup(conn)  # map era from 2015-01-01: covers the data window
@@ -147,9 +148,8 @@ def test_coverage_gate_applies_a_full_window_map_and_rolls_back_a_short_one(isol
 
 @pytest.mark.integration
 def test_new_only_old_rows_of_every_concept_are_deleted_era_gap_is_blank(isolated_database_url, monkeypatch, tmp_path):
-    """Founder 2026-11-14: a tag-map company serves only new-system cells. An old-path row of a concept with a map row,
-    of a base concept with none, is deleted; an era-short concept is blanked as a gap (reason_class era_unmapped, the
-    reason_code naming its cause), never kept."""
+    """A tag-map company serves only new-system cells: an old row the map cannot rebuild is deleted and left as a
+    reasoned hold at the cell's grain, never kept (Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16)."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     monkeypatch.setenv("SCROONER_STRUCTURAL_RESOLVER", str(tmp_path))  # an empty resolver output: nothing for this company
     with psycopg.connect(isolated_database_url) as conn:
@@ -168,11 +168,12 @@ def test_new_only_old_rows_of_every_concept_are_deleted_era_gap_is_blank(isolate
         assert "error" not in rep[co], rep[co]
         assert _one(conn, served, co, x["rev"]) == Decimal("110")
         assert conn.execute(served, (co, x["opex"])).fetchall() == []  # era short inside the read years: blank, old 7 gone
-        assert conn.execute("select reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = 'tm_opex' and period_end = '2018-12-31'", (co,)).fetchall() == [("gap_company_not_resolved",)]
+        assert conn.execute("select reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = 'tm_opex' and period_end = '2018-12-31'", (co,)).fetchall() == [("old_value_not_rebuilt",)]
 
 
 @pytest.mark.integration
 def test_new_only_would_lose_cell_and_no_map_row_concept_are_deleted(isolated_database_url, monkeypatch):
+    """An old row with no rebuild becomes a reasoned hold (Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16)."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     with psycopg.connect(isolated_database_url) as conn:
         x = _seed(conn)
@@ -195,7 +196,26 @@ def test_new_only_would_lose_cell_and_no_map_row_concept_are_deleted(isolated_da
         assert _one(conn, "select count(*) from analytics.canonical_fact where company_id = %s and period_id = %s", co, per["out"]) == 0
         assert _one(conn, "select count(*) from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s", co, x["opex"]) == 0
         assert _one(conn, "select value from analytics.canonical_fact where company_id = %s", co2) == Decimal("3")
-        assert rep[co]["coverage"]["values_lost"] >= 1  # reported, never kept
+        holds = "select data_point_name, period_end::text, state from analytics.cell_blank_reason where company_id = %s and reason_code = 'old_value_not_rebuilt' order by 1, 2"
+        assert conn.execute(holds, (co,)).fetchall() == [("tm_opex", "2018-12-31", "defect"), ("tm_orphan", "2018-12-31", "defect"), ("tm_rev", "2020-12-31", "defect")]
+
+
+@pytest.mark.integration
+def test_new_only_a_deletion_with_neither_value_nor_hold_aborts_the_company(isolated_database_url, monkeypatch):
+    """The map now says 'not presented' for a concept that serves a value. No print gate proves that reason, so it is
+    not a hold: the company aborts and every old row stays (Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16)."""
+    monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
+    with psycopg.connect(isolated_database_url) as conn:
+        x = _seed(conn)
+        co, per, fil, fact = x["company"]("0000001901", True)
+        fact("Revenues", "in", "new", "110")
+        conn.execute("insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision, canonical_concept_id, era_from, decided_by, rule_id) values (%s,'us-gaap','Revenues','IS','concept',%s,'2015-01-01','t','tm.r@1')", (co, x["rev"]))
+        conn.execute("insert into analytics.company_tag_map (company_id, taxonomy, tag, stmt, decision, canonical_concept_id, era_from, reason, decided_by, rule_id) values (%s,null,null,'IS','not_presented',%s,'2015-01-01','no such line','t','tm.r@1')", (co, x["opex"]))
+        conn.execute("insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) values (%s,%s,%s,%s,'{}')", (co, x["opex"], per["in"], Decimal("5")))
+        conn.commit()
+        rep = plan.run(conn, [co], {co: []}, apply=True)
+        assert "mapper.company_tag_map: company" in rep[co]["error"] and "1 cells would be deleted" in rep[co]["error"], rep
+        assert conn.execute("select value from analytics.canonical_fact where company_id = %s", (co,)).fetchall() == [(Decimal("5"),)]
 
 
 @pytest.mark.integration
@@ -223,9 +243,8 @@ def test_concept_without_any_concept_mapping_row_is_served_by_the_tag_map(isolat
 
 @pytest.mark.integration
 def test_new_only_old_base_concept_row_is_deleted_twin_is_served(isolated_database_url, monkeypatch):
-    """The map serves tm_gp_resolved (docmap_loader.served_concept); the base tm_gp is managed (it has a concept_mapping
-    row) but the map never targets it: not 'no map row', not rewritten, left as it is. A managed concept with no mapped
-    twin is still 'no map row'."""
+    """The map serves tm_gp_resolved; the old row of the base tm_gp is not rebuilt, so it is deleted and left as a
+    reasoned hold (Dhairya 2026-12-27 guard ruling, within founder 11-04/11-11/11-16)."""
     monkeypatch.setenv("SCROONER_RULES_ENABLED", "company_tag_map.select@1")
     with psycopg.connect(isolated_database_url) as conn:
         x = _seed(conn)
@@ -244,6 +263,7 @@ def test_new_only_old_base_concept_row_is_deleted_twin_is_served(isolated_databa
         assert "error" not in rep[co], rep[co]
         assert _one(conn, "select value from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s", co, twin) == Decimal("7")
         assert conn.execute("select value from analytics.canonical_fact where company_id = %s and canonical_concept_id = %s", (co, base)).fetchall() == []  # old-path base row is gone
+        assert conn.execute("select state, reason_code from analytics.cell_blank_reason where company_id = %s and data_point_name = 'tm_gp'", (co,)).fetchall() == [("defect", "old_value_not_rebuilt")]
 
 
 @pytest.mark.integration
