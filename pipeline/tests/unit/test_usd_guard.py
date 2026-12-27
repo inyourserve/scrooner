@@ -472,3 +472,17 @@ def test_filing_read_true_positives_stay_held(company, currency, row):
 def test_the_hold_reasons_are_registered_with_their_badge_text(reason, badge):
     assert usd_guard.HOLD_REASONS[reason] == badge
     assert missing_reasons.reason_entry(reason)["label"] == badge
+
+
+@pytest.mark.parametrize(
+    "prior,expected",
+    [("usd", {MIXED: [1]}), ("cad", {}), (None, {UNPROVEN: [1]})],
+    ids=["mixed", "one", "missing"],
+)
+def test_a_source_id_that_names_no_fact_is_traced(prior, expected):
+    """Recon revenue_growth_yoy: one cited fact is gone from core.fact, so the lineage proves only its own year."""
+    rows = _sources((1, "revenue_growth_yoy", "cad", None))
+    inputs = [_input("revenue", "cad")]
+    if prior:
+        inputs.append(_input("revenue", prior, end=date(2024, 12, 31)))
+    assert _guard(CAD_CO, "CAD", rows, inputs) == expected

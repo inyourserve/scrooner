@@ -12,7 +12,7 @@ Inputs in two currencies (X269): every reporter's derived value whose inputs mix
 still have a period whose figure is only in another currency (a convenience translation beside a CNY statement: MLGO FY2021,
 SJ FY2019); an amount or price ratio computed from it is held with `printed_currency_mismatch`.
 
-A ratio with no source_fact_ids is traced to its inputs in analytics.canonical_fact (source_fact_ids, else
+A ratio with no source_fact_ids, or with an id that no longer names a core.fact row, is traced to its inputs in analytics.canonical_fact (source_fact_ids, else
 source_value_ids; the base and `_resolved` rows together, which one a calculator read is not recorded) over the periods the
 formula reads (_TRACE), the USD price added for a price ratio. Two currencies seen: `mixed_currency_inputs`, also across the
 periods of a growth ratio. The trace fails (an input not found or without a source): `input_currency_unproven`. There is no
@@ -226,12 +226,24 @@ _SCORE = (
     "total_debt",
 )
 # metric -> (input concept, periods read) for the formulas that read more than the row's own period.
-# q4: the last four quarters to the row's end; latest: the newest row to it; all: every row to it; fyN: the fiscal year
-# ending N years before it. "a|b": either concept.
+# qN: the last N quarters to the row's end; latest: the newest row to it; all: every row to it; yN: the row of the same kind
+# (that quarter, else the fiscal year) ending N years before it. "a|b": either concept.
 _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     **{
-        f"fcf_growth_{suffix}": _at("fy0", *_FCF) + _at(f"fy{years}", *_FCF)
-        for suffix, years in (("yoy", 1), ("3y_cagr", 3), ("5y_cagr", 5))
+        f"{metric}_{suffix}": _at("y0", *concepts) + _at(f"y{years}", *concepts)
+        for metric, concepts in (
+            ("fcf_growth", _FCF),
+            ("revenue_growth", ("revenue",)),
+            ("net_income_growth", ("net_income",)),
+            ("eps_growth", ("diluted_eps",)),
+            ("dps_growth", ("dividends_per_share",)),
+        )
+        for suffix, years in (
+            ("yoy", 1),
+            ("3y_cagr", 3),
+            ("5y_cagr", 5),
+            ("10y_cagr", 10),
+        )
     },
     "ebitda_margin": _at("q4", *_EBITDA, "revenue"),
     "net_debt_ebitda": _at("q4", *_EBITDA)
@@ -247,9 +259,7 @@ _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     "buyback_yield": _at("q4", "share_buybacks"),
     "total_shareholder_yield": _at("q4", "share_buybacks", "dividends_paid"),
     "trailing_pe": _at("q4", "diluted_eps"),
-    "peg_ratio": _at("q4", "diluted_eps")
-    + _at("fy0", "diluted_eps")
-    + _at("fy1", "diluted_eps"),
+    "peg_ratio": _at("q8", "diluted_eps"),
     "cash_conversion_cycle": _at(
         "latest",
         "accounts_receivable",
@@ -261,10 +271,10 @@ _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     "fcf_gt_net_income": _at("period", "net_income", *_FCF),
     "zero_debt": _at("period", "total_debt"),
     "profitable_streak_years": _at("all", "net_income"),
-    "margin_expanding_3yr": _at("fy0", *_MARGIN)
-    + _at("fy1", *_MARGIN)
-    + _at("fy2", *_MARGIN),
-    "piotroski_f_score": _at("fy0", *_SCORE) + _at("fy1", *_SCORE),
+    "margin_expanding_3yr": _at("y0", *_MARGIN)
+    + _at("y1", *_MARGIN)
+    + _at("y2", *_MARGIN),
+    "piotroski_f_score": _at("y0", *_SCORE) + _at("y1", *_SCORE),
     "dividend_growth_streak_years": _at("all", "dividends_per_share"),
 }
 # names in a registry expression that are share counts or the price, never a filing amount
@@ -308,7 +318,9 @@ class _Input(NamedTuple):
     linked: bool  # every source of this input was read
 
 
-def _rows(rows: list[_Input], select: str, end: date) -> tuple[list[_Input], bool]:
+def _rows(
+    rows: list[_Input], select: str, end: date, label: str
+) -> tuple[list[_Input], bool]:
     """The input rows a selector reads, and whether they are all there."""
     upto = sorted((r for r in rows if r.end <= end), key=lambda r: r.end)
     if select == "period":
@@ -317,22 +329,24 @@ def _rows(rows: list[_Input], select: str, end: date) -> tuple[list[_Input], boo
         found = [r for r in upto if r.end == upto[-1].end]
     elif select == "all":
         found = upto
-    elif select == "q4":
-        ends = sorted({r.end for r in upto if r.fiscal_period.startswith("Q")})[-4:]
+    elif select.startswith("q"):
+        ends = sorted({r.end for r in upto if r.fiscal_period.startswith("Q")})
+        ends = ends[-int(select[1:]) :]
         found = [r for r in upto if r.fiscal_period.startswith("Q") and r.end in ends]
-        return found, len(ends) == 4
+        return found, len(ends) == int(select[1:])
     else:
-        target = end - timedelta(days=round(365.25 * int(select[2:])))
+        kind = label if label.startswith("Q") else "FY"
+        target = end - timedelta(days=round(365.25 * int(select[1:])))
         found = [
             r
             for r in rows
-            if r.fiscal_period == "FY" and abs((r.end - target).days) <= 20
+            if r.fiscal_period == kind and abs((r.end - target).days) <= 20
         ]
     return found, bool(found)
 
 
 def _trace(
-    metric: str, end: date, inputs: dict[str, list[_Input]]
+    metric: str, end: date, label: str, inputs: dict[str, list[_Input]]
 ) -> tuple[set[str], bool]:
     """(currencies of the metric's inputs, whether every input was found and read)."""
     wanted = _inputs(metric)
@@ -340,7 +354,7 @@ def _trace(
     complete = bool(wanted)
     for concept, select in wanted:
         rows = [r for base in concept.split("|") for r in inputs.get(base, ())]
-        rows, there = _rows(rows, select, end)
+        rows, there = _rows(rows, select, end, label)
         complete &= there and all(r.linked for r in rows)
         found.update(*(r.currencies for r in rows))
     return found, complete
@@ -409,16 +423,16 @@ def input_currency_holds(
     neutral = currency_neutral_metrics()
     values: dict[int, tuple[int, str, date, str]] = {}
     seen: dict[int, set[str]] = {}
-    linked: set[int] = set()
+    broken: set[int] = set()  # no source_fact_ids, or one that names no core.fact row
     with conn.cursor() as cur:
         cur.execute(SOURCE_UNITS_SQL, {"ids": ids, "non": sorted(non_usd)})
         for cid, value_id, metric, end, label, unit, copies in cur.fetchall():
             values[value_id] = (cid, metric, end, label)
             found = seen.setdefault(value_id, set())
-            if unit is not None:
-                linked.add(value_id)
-                if code := fact_currency(unit, copies, homes.get(cid)):
-                    found.add(code)
+            if unit is None:
+                broken.add(value_id)
+            elif code := fact_currency(unit, copies, homes.get(cid)):
+                found.add(code)
 
     holds: list[Hold] = []
 
@@ -431,13 +445,13 @@ def input_currency_holds(
     unlinked = []
     for value_id, (cid, metric, _, _) in values.items():
         found = seen[value_id]
-        if value_id not in linked:
-            if is_ratio(metric) and (cid not in non_usd or metric in neutral):
-                unlinked.append(value_id)
-        elif len(found) > 1:
+        if len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
         elif cid not in non_usd and metric not in neutral and found - {"USD"}:
             hold(value_id, FOREIGN_INPUT_REASON, found)
+        elif value_id in broken and is_ratio(metric):
+            if cid not in non_usd or metric in neutral:
+                unlinked.append(value_id)
     if not unlinked:
         return holds
 
@@ -447,8 +461,9 @@ def input_currency_holds(
     )
     failed = []
     for value_id in unlinked:
-        cid, metric, end, _ = values[value_id]
-        found, complete = _trace(metric, end, inputs.get(cid, {}))
+        cid, metric, end, label = values[value_id]
+        found, complete = _trace(metric, end, label, inputs.get(cid, {}))
+        found |= seen[value_id]
         found |= {"USD"} if metric in _price_metrics() else set()
         if len(found) > 1:
             hold(value_id, MIXED_INPUTS_REASON, found)
