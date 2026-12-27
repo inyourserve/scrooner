@@ -1751,6 +1751,8 @@ def test_x274_a_difference_from_a_superseded_fiscal_year_is_held():
     weeks = facts + _col(date(2016, 7, 3), end, 5, [(_INCL_R, -1)], 5, 4)   # a 52/53-week first day is no new calendar
     assert derived_vintage._x274(weeks, start, end, D(-208752), None) == (D(-208752), None)
     facts += _col(new_year, end, 5, [(_INCL_R, 11171000)], 2250000, 13421000)
+    own = facts + _col(start, end, 5, [(_INCL_R, -208752)])   # the latest filing's own quarter column gives it
+    assert derived_vintage._x274(own, start, end, D(-208752), None) == (D(-208752), None)
     assert derived_vintage._x274(facts, start, end, D(-208752), None) == (None, 'cash_roll_tie_miss')
 
 
@@ -1822,3 +1824,14 @@ def test_x274_an_earlier_filings_sections_serve_only_while_the_latest_is_a_unit_
                 _row(_TOTAL_CASH, o, o, 3670000, f), _row(_TOTAL_CASH, end, end, closing, f)]
     assert derived_vintage._Cash(filing(1, 5991000, 3707000) + filing(2, 5991000, 3706000)).own_sections(y, end) == D(37000)
     assert derived_vintage._Cash(filing(1, 5991000, 3707000) + filing(2, 5991000, 3756000)).own_sections(y, end) is None
+
+
+def test_x274_a_printed_quarter_line_short_of_exactly_the_quarters_fx_is_the_line_before_fx():
+    """The quarter column prints 6.3; its cash moved 12.6, and the year-to-date FX differ by 6.3."""
+    y, cut, start, end = date(2020, 1, 1), date(2020, 6, 30), date(2020, 7, 1), date(2020, 9, 30)
+    facts = _col(y, cut, 1, [(_INCL_R, -49300), (_FX_R, -400)], 583800, 534100)
+    facts += _col(y, end, 2, [(_INCL_R, -43000), (_FX_R, 5900)], 583800, 546700)
+    quarter = _col(start, end, 2, [(_INCL_R, 6300)])
+    assert derived_vintage._x274(facts + quarter, start, end, None, 'cash_roll_tie_miss') == (D(12600), None)
+    other = _col(start, end, 2, [(_INCL_R, 6200)])
+    assert derived_vintage._x274(facts + other, start, end, None, 'cash_roll_tie_miss') == (None, 'cash_roll_tie_miss')

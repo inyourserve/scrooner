@@ -1596,7 +1596,36 @@ class _Cash:
                 for v in c.get(t, ())
             )
         ]
-        return not printed or any(value in self._flows(c) for c in printed)
+        if not printed or any(value in self._flows(c) for c in printed):
+            return True
+        # a printed quarter line that lacks exactly the FX between the two year-to-date columns is the line before FX
+        short = {
+            value - v
+            for c in printed
+            for t in totals
+            for v in c.get(t, ())
+            if v != value
+        }
+        return bool(short & self._fx_between(start, end))
+
+    def _fx_between(self, start: date, end: date) -> set[Decimal]:
+        def fx(s: date, e: date) -> set[Decimal]:
+            return {
+                v
+                for c in self.columns.get((s, e), {}).values()
+                for t, vs in c.items()
+                if t.startswith(FX_PREFIX)
+                for v in vs
+                if v
+            }
+
+        return {
+            a - b
+            for s, e in self.columns
+            if e == end and s < start
+            for a in fx(s, end)
+            for b in fx(s, start - timedelta(days=1))
+        }
 
     def _mixed_difference(self, value: Decimal, start: date, end: date) -> bool:
         return any(
@@ -1610,7 +1639,11 @@ class _Cash:
     def superseded_calendar(self, value: Decimal, start: date, end: date) -> bool:
         """value is a difference of year-to-date columns from a fiscal year the latest filing no longer states: a later
         filing reports the year to this date from another first day (ELOX 2017, the predecessor's June year beside the
-        merged company's calendar year), and the value is not the difference on that basis."""
+        merged company's calendar year), and the value is not the difference on that basis. A value the latest filing's
+        own column for the period gives is never held here (a trailing-twelve-month column is no new calendar)."""
+        own = self.columns.get((start, end), {})
+        if own and value in self._flows(own[max(own, key=self.filed.__getitem__)]):
+            return False
         by_start: dict[date, tuple] = {}
         for (s, e), filings in self.columns.items():
             if e == end and s < start:
