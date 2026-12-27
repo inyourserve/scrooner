@@ -583,13 +583,14 @@ def capex_net_verdicts(
         # the other input of a quarter needs a printed caption too, or it is not known to be gross
         if any(not x["net"] and not x["captions"] for x in items):
             continue
-        parts = [
+        found = [
             _gross_of(x, lines[x["acc"]])
             if x["net"]
             else (x["value"], "as_printed", None)
             for x in items
         ]
-        if any(p is None for p in parts):
+        parts = [p for p in found if p is not None]
+        if len(parts) != len(items):
             continue
         gross = sum((s * p[0] for s, p in zip(signs, parts)), Decimal(0))
         net = sum((s * x["value"] for s, x in zip(signs, items)), Decimal(0))
