@@ -14,6 +14,8 @@ from pathlib import Path
 import psycopg
 import pytest
 from scrooner_pipeline.company_master import status as st
+from scrooner_pipeline.jobs import company_master as job
+from typer.testing import CliRunner
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "reprocess_recent_filers.sh"
 AS_OF = date(2026, 12, 27)
@@ -21,11 +23,13 @@ AS_OF = date(2026, 12, 27)
 COVER = {
     "common": "Common Stock, par value $0.01 (Title of each class of securities covered by this Form)",
     "debt": "7.67% Capital Securities, Series A (Title of each class of securities covered by this Form)",
+    "unparsed": "Your Request Originates from an Undeclared Automated Tool",
 }
 
 
 class _FakeSEC:
     cover = "common"
+    by_accession: dict[str, str] = {}
 
     def __enter__(self):
         return self
@@ -34,7 +38,11 @@ class _FakeSEC:
         return False
 
     def get(self, url):
-        return type("R", (), {"text": COVER[self.cover]})()
+        # per-accession override; "down" is a failed fetch
+        cover = next((v for k, v in self.by_accession.items() if k in url), self.cover)
+        if cover == "down":
+            raise RuntimeError("503 from SEC")
+        return type("R", (), {"text": COVER[cover]})()
 
 
 def _company(conn, cik: str, core=(), index=(), status: str = "active") -> None:
@@ -173,3 +181,73 @@ def test_the_nightly_rechecks_a_delisted_company_that_files_again(
     )
     assert out.returncode == 0, out.stderr
     assert set(out.stdout.strip().split(",")) == {RHINO, INR, ELLINGTON}
+
+
+A, B, C, E, F = (f"{n:010d}" for n in range(11, 16))
+
+
+def _unread_population(url: str) -> None:
+    """A: active, fetch fails. B: delisted, unparseable page. C: fetch fails but a later 10-Q settles it.
+    E: one page fails, another confirms common stock. F: one page fails, the other covers debt only."""
+    with psycopg.connect(url) as conn:
+        gone = [("10-Q", D(2026, 5, 1)), ("15-12G", D(2026, 8, 10))]
+        two = gone + [("15-15D", D(2026, 8, 11))]
+        _company(conn, A, core=gone)
+        _company(conn, B, core=gone, status="delisted")
+        _company(conn, C, core=[("15-12G", D(2026, 2, 1)), ("10-Q", D(2026, 8, 1))])
+        _company(conn, E, core=two)
+        _company(conn, F, core=two, status="stale")
+
+
+def _fail(monkeypatch) -> None:
+    acc = lambda cik, n: f"{cik}-c-{n}".replace("-", "")
+    monkeypatch.setattr(
+        _FakeSEC,
+        "by_accession",
+        {
+            acc(A, 1): "down",
+            acc(B, 1): "unparsed",
+            acc(C, 0): "down",
+            acc(E, 1): "down",
+            acc(E, 2): "common",
+            acc(F, 1): "down",
+            acc(F, 2): "debt",
+        },
+    )
+
+
+@pytest.mark.integration
+def test_an_unread_cover_page_leaves_the_status_unchanged(
+    isolated_database_url, monkeypatch
+):
+    _unread_population(isolated_database_url)
+    _fail(monkeypatch)
+    stats, got = _run(isolated_database_url, monkeypatch)
+    assert got[A] == ("active", None)
+    assert got[B] == ("delisted", None)
+    assert got[F] == ("stale", None)
+    assert got[C] == ("active", "filed:2026-08-01")
+    assert got[E] == ("delisted", "form_15_common_stock_confirmed")
+    assert stats["cover_page_unread"] == [A, B, F]
+
+
+@pytest.mark.integration
+def test_dry_run_prints_the_rows_and_writes_nothing(isolated_database_url, monkeypatch):
+    _unread_population(isolated_database_url)
+    _fail(monkeypatch)
+    monkeypatch.setattr(st, "SECClient", _FakeSEC)
+    monkeypatch.setattr(
+        job, "get_connection", lambda: psycopg.connect(isolated_database_url)
+    )
+    result = CliRunner().invoke(
+        job.app, ["update-status", "--ciks", f"{A},{E}", "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert f"would write {E} " in result.output
+    assert "active -> delisted (form_15_common_stock_confirmed)" in result.output
+    assert f"cover_page_unread, status left unchanged: {A}" in result.output
+    with psycopg.connect(isolated_database_url) as conn:
+        written = conn.execute(
+            "select count(*) from core.company where status_reason is not null or status_as_of is not null"
+        ).fetchone()[0]
+    assert written == 0

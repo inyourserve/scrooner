@@ -140,7 +140,9 @@ _TITLE_OF_CLASS_RE = re.compile(
 
 def _is_common_stock_deregistration(
     sec: SECClient, cik: str, accession_number: str
-) -> bool:
+) -> bool | None:
+    """True / False from the cover page's own field; None when it could not be read
+    (fetch failed, or the field is not found), which is not evidence either way."""
     cik_int = str(int(cik))
     acc_no_dash = accession_number.replace("-", "")
     url = f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{acc_no_dash}/{accession_number}.txt"
@@ -150,12 +152,15 @@ def _is_common_stock_deregistration(
         logger.warning(
             "status.form15_fetch_failed", cik=cik, accession_number=accession_number
         )
-        return False
+        return None
     clean = _TAG_RE.sub(" ", resp.text)
     clean = re.sub(r"\s+", " ", clean)
     match = _TITLE_OF_CLASS_RE.search(clean)
     if match is None:
-        return False
+        logger.warning(
+            "status.form15_cover_unparsed", cik=cik, accession_number=accession_number
+        )
+        return None
     return "common stock" in match.group(1).lower()
 
 
@@ -280,19 +285,26 @@ def _load_candidate_deregistrations(
 
 def _confirm_deregistered_company_ids(
     sec: SECClient, candidates: dict[int, list[tuple[str, str]]]
-) -> set[int]:
+) -> tuple[set[int], set[int]]:
     """Fetches and checks each candidate's own cover page -- only a
     confirmed common-stock deregistration counts, per the module
     docstring's JPM/Chase-Capital-trust finding. Stops at the first
     confirmed hit per company; a company with 3 non-equity Form 15s (like
-    JPM) correctly stays un-flagged even after checking all 3."""
+    JPM) correctly stays un-flagged even after checking all 3.
+    Returns (confirmed, unread): `unread` companies have no confirmed filing
+    and at least one cover page that could not be read."""
     confirmed: set[int] = set()
+    unread: set[int] = set()
     for company_id, filings in candidates.items():
         for cik, accession_number in filings:
-            if _is_common_stock_deregistration(sec, cik, accession_number):
+            found = _is_common_stock_deregistration(sec, cik, accession_number)
+            if found:
                 confirmed.add(company_id)
+                unread.discard(company_id)
                 break
-    return confirmed
+            if found is None:
+                unread.add(company_id)
+    return confirmed, unread
 
 
 def compute_status(
@@ -340,14 +352,23 @@ def _deregistration_overridden_by_successor_notice(
 
 
 def update_status(
-    conn: psycopg.Connection, ciks: set[str], as_of: date | None = None
+    conn: psycopg.Connection,
+    ciks: set[str],
+    as_of: date | None = None,
+    dry_run: bool = False,
 ) -> dict:
+    """A company whose status depends on a Form 15 cover page that could not be
+    read keeps its current row, and its CIK is listed in `cover_page_unread`.
+    `dry_run` writes nothing and returns the rows in `would_write`."""
     as_of = as_of or date.today()
     with conn.cursor() as cur:
         cur.execute(
-            "select id, cik from core.company where cik = any(%s)", (sorted(ciks),)
+            "select id, cik, status from core.company where cik = any(%s)",
+            (sorted(ciks),),
         )
-        company_id_by_cik = {cik: cid for cid, cik in cur.fetchall()}
+        found = cur.fetchall()
+    company_id_by_cik = {cik: cid for cid, cik, _ in found}
+    current_status = {cid: status for cid, _, status in found}
 
     company_ids = list(company_id_by_cik.values())
     latest_by_company = _load_latest_filing_dates(conn, company_ids)
@@ -364,9 +385,12 @@ def update_status(
     form15_by_company = _load_latest_form15_dates(conn, company_ids)
     candidates = _load_candidate_deregistrations(conn, company_ids)
     with SECClient() as sec:
-        deregistered_company_ids = _confirm_deregistered_company_ids(sec, candidates)
+        deregistered_company_ids, unread_company_ids = (
+            _confirm_deregistered_company_ids(sec, candidates)
+        )
 
     rows = []
+    unread: list[str] = []
     stats = {
         "considered": 0,
         "active": 0,
@@ -388,6 +412,14 @@ def update_status(
         form15 = form15_by_company.get(company_id)
         successor = successor_by_company.get(company_id)
         successor_notice = None
+        # an unread cover page matters only when no later report or successor
+        # notice settles the status by itself
+        if company_id in unread_company_ids and not (
+            _deregistration_overridden_by_later_filing(latest, form15)
+            or _deregistration_overridden_by_successor_notice(successor, form15)
+        ):
+            unread.append(cik)
+            continue
         if is_deregistered and _deregistration_overridden_by_later_filing(
             latest, form15
         ):
@@ -414,7 +446,7 @@ def update_status(
             }
         )
 
-    if rows:
+    if rows and not dry_run:
         with conn.cursor() as cur:
             cur.executemany(
                 """
@@ -426,5 +458,18 @@ def update_status(
             )
         conn.commit()
 
+    if unread:
+        logger.warning("company_master.status.cover_page_unread", ciks=unread)
     logger.info("company_master.status.done", **stats)
+    stats["cover_page_unread"] = unread
+    if dry_run:
+        cik_by_id = {cid: cik for cik, cid in company_id_by_cik.items()}
+        stats["would_write"] = [
+            {
+                "cik": cik_by_id[r["company_id"]],
+                "current_status": current_status[r["company_id"]],
+                **r,
+            }
+            for r in rows
+        ]
     return stats
