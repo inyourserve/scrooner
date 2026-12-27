@@ -25,10 +25,12 @@ from scrooner_pipeline.collector.storage import (
     SupabaseStorageClient,
     strip_bucket_prefix,
 )
-from scrooner_pipeline.common.periodic_forms import (
-    PERIODIC_FORMS_ALL_ORDERED,
-    periodic_gap_since,
+from scrooner_pipeline.common.nightly_switches import (
+    STATUS_NULL_INGEST,
+    reprocess_forms,
+    switch_on,
 )
+from scrooner_pipeline.common.periodic_forms import periodic_gap_since
 from scrooner_pipeline.common.sec_client import SECClient
 from scrooner_pipeline.company_master.status import SELECTABLE_STATUSES
 
@@ -40,17 +42,19 @@ DEFAULT_MAX_REQUESTS = 100
 # companies looked at per run (each costs one storage read, no SEC request unless its payload lacks the filing)
 MAX_CANDIDATES = 1000
 
-# Active companies first; within them a daily hash, so one that can never be satisfied does not hold the front.
+# Only companies the nightly processes: a refetch for any other would store a version nobody reads, every night.
+# Daily hash order, so one that can never be satisfied does not hold the front.
 CANDIDATES_SQL = """
 select d.cik, array_agg(d.accession_number)
 from raw.sec_filing_documents d
-left join core.company c on c.cik = d.cik
+join core.company c on c.cik = d.cik
 where d.filing_date >= %(since)s
   and d.form = any(%(forms)s)
+  and (c.status = any(%(selectable)s) or (c.status is null and %(null_status)s))
   and not exists (select 1 from core.filing f where f.accession_number = d.accession_number)
   and (%(ciks)s::text[] is null or d.cik = any(%(ciks)s::text[]))
-group by d.cik, c.id
-order by (c.id is not null and (c.status is null or c.status = any(%(selectable)s))) desc, md5(d.cik || %(day)s)
+group by d.cik
+order by md5(d.cik || %(day)s)
 limit %(limit)s
 """
 
@@ -116,7 +120,8 @@ def refetch_missing_submissions(
         CANDIDATES_SQL,
         {
             "since": periodic_gap_since(today),
-            "forms": list(PERIODIC_FORMS_ALL_ORDERED),
+            "forms": reprocess_forms(),
+            "null_status": switch_on(STATUS_NULL_INGEST),
             "ciks": sorted(only_ciks) if only_ciks else None,
             "day": today.isoformat(),
             "selectable": list(SELECTABLE_STATUSES),

@@ -25,6 +25,11 @@ from scrooner_pipeline.collector.storage import (
     strip_bucket_prefix,
 )
 from scrooner_pipeline.common.errors import log_error
+from scrooner_pipeline.common.nightly_switches import (
+    NEW_FORMS,
+    TRANSITION_FORMS,
+    switch_on,
+)
 from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL
 from scrooner_pipeline.normalizer.predecessors import predecessor_routes
 from scrooner_pipeline.common.rule_flags import (
@@ -154,6 +159,8 @@ def _parse_filings_block(block: dict) -> list[dict]:
     for i, accession_number in enumerate(accession_numbers):
         form = forms[i] if i < len(forms) else None
         if not accession_number or form is None or form not in FORM_ALLOWLIST:
+            continue
+        if form in TRANSITION_FORMS and not switch_on(NEW_FORMS):
             continue
         item_value = items[i] if i < len(items) else ""
         rows.append(

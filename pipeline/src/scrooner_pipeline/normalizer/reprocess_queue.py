@@ -17,6 +17,8 @@ stages skipped), 43969323121 8.2 (827), 44394081011 4.8 (665), 44812535555 4.9 (
 Defaults 9 and 2.2: (7000 - 60 - 300) / 9 = 737 and 1800 / 2.2 = 818, so 737 companies in one night.
 None of these stages calls the SEC; the database use is unchanged (REPROCESS_SHARDS, default 4).
 
+The scaling needs NIGHTLY_QUEUE_SCALING=on (common/nightly_switches.py); off keeps the fixed 100.
+
 Order: universe rank ascending, unranked after, then CIK. When the queue is larger than the cap, one slot in five
 goes to a daily hash rotation over everything the rank order left out, so unranked companies, and companies behind
 ranked ones that can never be normalized, all keep a turn.
@@ -34,7 +36,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL_ORDERED
+from scrooner_pipeline.common.nightly_switches import (
+    QUEUE_SCALING,
+    STATUS_NULL_INGEST,
+    reprocess_forms,
+    switch_on,
+)
 from scrooner_pipeline.company_master.status import SELECTABLE_STATUSES
 
 RANKS_CSV = (
@@ -46,7 +53,7 @@ QUEUE_SQL = """
 select distinct d.cik
 from raw.sec_filing_documents d
 join core.company c on c.cik = d.cik
-where (c.status is null or c.status = any(%s))
+where (c.status = any(%s) or (c.status is null and %s))
   and d.form = any(%s)
   and not exists (select 1 from core.filing f where f.accession_number = d.accession_number)
 """
@@ -73,6 +80,8 @@ def queue_cap(
     floor = int(env.get("UNNORMALIZED_FLOOR", "100"))
     budget = int(env.get("REPROCESS_BUDGET_SECS", "7000"))
     stage = int(env.get("STAGE_TIMEOUT_SECS", "1800"))
+    if env.get(QUEUE_SCALING) != "on":
+        return min(floor, ceiling), f"fixed cap, {QUEUE_SCALING} off"
     bounds: list[tuple[float, str]] = [(ceiling, "ceiling UNNORMALIZED_LIMIT")]
     if budget > 0:  # 0 = no run budget
         left = (
@@ -133,7 +142,8 @@ def pick(
 
 def _queue(cur: Any) -> list[str]:
     cur.execute(
-        QUEUE_SQL, (list(SELECTABLE_STATUSES), list(PERIODIC_FORMS_ALL_ORDERED))
+        QUEUE_SQL,
+        (list(SELECTABLE_STATUSES), switch_on(STATUS_NULL_INGEST), reprocess_forms()),
     )
     return [r[0] for r in cur.fetchall()]
 

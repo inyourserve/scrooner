@@ -85,6 +85,9 @@ LOOKBACK_DAYS="${1:-10}"
 # re-checked by anything recurring. `status.py`'s own DEREGISTRATION_FORMS
 # constant is reused directly here, not re-derived, so this can never drift
 # out of sync with what update-status itself actually checks for.
+# Companies whose status must not be written by this run (NIGHTLY_STATUS_NULL_INGEST): no status yet, and stale or
+# unknown ones brought back by a new report. They get identity and facts; update-status runs --dry-run for them.
+HELD_STATUS_FILE=$(mktemp)
 DELISTING_CIKS=$(LOOKBACK_DAYS="$LOOKBACK_DAYS" uv run python3 - <<'PY'
 import os
 import psycopg
@@ -92,14 +95,13 @@ from scrooner_pipeline.common.config import settings
 from scrooner_pipeline.company_master.status import (
     DEREGISTRATION_FORMS,
     QUALIFYING_FORMS,
-    RECHECK_STATUSES,
     REGISTERED_FUND_REPORT_FORMS,
     SUCCESSOR_NOTICE_FORMS,
 )
 conn = psycopg.connect(settings.database_url)
 cur = conn.cursor()
-# Second and third branches (2026-12-27): a 'delisted', 'stale' or 'unknown' company is in no
-# other selection below (those take 'active' or no status), so a later report or successor
+# Second and third branches (2026-12-27): a 'delisted' company is in no other
+# selection below (all require status='active'), so a later report or successor
 # notice would never be looked at again; a fund report changes an active one.
 cur.execute(
     """
@@ -112,7 +114,7 @@ cur.execute(
     from raw.sec_filing_documents d
     join core.company c on c.cik = d.cik
     where d.filing_date >= current_date - make_interval(days => %(days)s)
-      and c.status = any(%(recheck)s)
+      and c.status = 'delisted'
       and d.form = any(%(resumed)s)
     union
     select d.cik
@@ -125,7 +127,6 @@ cur.execute(
         "days": int(os.environ["LOOKBACK_DAYS"]),
         "deregistration": list(DEREGISTRATION_FORMS),
         "resumed": list(QUALIFYING_FORMS | SUCCESSOR_NOTICE_FORMS),
-        "recheck": list(RECHECK_STATUSES),
         "fund": list(REGISTERED_FUND_REPORT_FORMS),
     },
 )
@@ -135,8 +136,43 @@ PY
 
 if [ -n "$DELISTING_CIKS" ]; then
   N_DELISTING=$(echo "$DELISTING_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
-  echo "reprocess_recent_filers: ${N_DELISTING} companies with a status-changing filing (Form 15 family, fund report, or a report/successor notice while delisted, stale or unknown) in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
+  echo "reprocess_recent_filers: ${N_DELISTING} companies with a status-changing filing (Form 15 family, fund report, or a report/successor notice while delisted) in the last ${LOOKBACK_DAYS} days -- ensuring it's normalized before the status check"
   uv run scrooner-normalize identity --ciks "$DELISTING_CIKS"
+fi
+
+HELD_RECHECK_CIKS=$(LOOKBACK_DAYS="$LOOKBACK_DAYS" uv run python3 - <<'PY'
+import os
+import psycopg
+from scrooner_pipeline.common.config import settings
+from scrooner_pipeline.common.nightly_switches import STATUS_NULL_INGEST, switch_on
+from scrooner_pipeline.company_master.status import (
+    HELD_RECHECK_STATUSES,
+    QUALIFYING_FORMS,
+    SUCCESSOR_NOTICE_FORMS,
+)
+if switch_on(STATUS_NULL_INGEST):
+    conn = psycopg.connect(settings.database_url)
+    rows = conn.execute(
+        """
+        select distinct d.cik
+        from raw.sec_filing_documents d
+        join core.company c on c.cik = d.cik
+        where d.filing_date >= current_date - make_interval(days => %(days)s)
+          and c.status = any(%(held)s)
+          and d.form = any(%(resumed)s)
+        """,
+        {
+            "days": int(os.environ["LOOKBACK_DAYS"]),
+            "held": list(HELD_RECHECK_STATUSES),
+            "resumed": list(QUALIFYING_FORMS | SUCCESSOR_NOTICE_FORMS),
+        },
+    ).fetchall()
+    print(','.join(r[0] for r in rows))
+PY
+)
+if [ -n "$HELD_RECHECK_CIKS" ]; then
+  echo "$HELD_RECHECK_CIKS" | tr ',' '\n' >> "$HELD_STATUS_FILE"
+  uv run scrooner-normalize identity --ciks "$HELD_RECHECK_CIKS"
 fi
 
 # Sourced from raw.sec_filing_documents, NOT core.filing -- core.filing only
@@ -178,11 +214,11 @@ fi
 # Form 15 check keeps the full LOOKBACK_DAYS window.
 FILER_LOOKBACK_DAYS="${FILER_LOOKBACK_DAYS:-4}"
 QUEUE_STATE=$(mktemp)
-CIKS=$(LOOKBACK_DAYS="$FILER_LOOKBACK_DAYS" QUEUE_STATE_FILE="$QUEUE_STATE" ELAPSED_SECS=$((SECONDS - SCRIPT_START)) uv run python3 - <<'PY'
+CIKS=$(LOOKBACK_DAYS="$FILER_LOOKBACK_DAYS" DELISTING_CIKS="$DELISTING_CIKS" HELD_STATUS_FILE="$HELD_STATUS_FILE" QUEUE_STATE_FILE="$QUEUE_STATE" ELAPSED_SECS=$((SECONDS - SCRIPT_START)) uv run python3 - <<'PY'
 import os
 import psycopg
 from scrooner_pipeline.common.config import settings
-from scrooner_pipeline.common.periodic_forms import PERIODIC_FORMS_ALL_ORDERED
+from scrooner_pipeline.common.nightly_switches import STATUS_NULL_INGEST, reprocess_forms, switch_on
 from scrooner_pipeline.company_master.status import SELECTABLE_STATUSES
 from scrooner_pipeline.normalizer.reprocess_queue import select_for_run
 conn = psycopg.connect(settings.database_url)
@@ -194,7 +230,7 @@ cur.execute(
     from raw.sec_filing_documents d
     join core.company c on c.cik = d.cik
     where d.filing_date >= current_date - make_interval(days => %(days)s)
-      and (c.status is null or c.status = any(%(selectable)s))
+      and (c.status = any(%(selectable)s) or (c.status is null and %(null_status)s))
       and d.form = any(%(periodic)s)
       -- Only filings with work left (2026-11-10). The window is counted in calendar days, so a
       -- Monday night re-selected every Thursday/Friday filer the Friday-Sunday runs had already
@@ -231,7 +267,7 @@ cur.execute(
         select distinct on (f.company_id) f.company_id, c.cik, f.id as filing_id, f.filing_date
         from core.filing f
         join core.company c on c.id = f.company_id
-        where (c.status is null or c.status = any(%(selectable)s))
+        where (c.status = any(%(selectable)s) or (c.status is null and %(null_status)s))
           and f.form = any(%(periodic)s)
           and f.filing_date >= current_date - 150
         order by f.company_id, f.filing_date desc
@@ -246,13 +282,23 @@ cur.execute(
         "days": int(os.environ["LOOKBACK_DAYS"]),
         "hours": int(os.environ.get("FACTS_RETRY_HOURS", "48")),
         "backlog": int(os.environ.get("BACKLOG_LIMIT", "150")),
-        "periodic": list(PERIODIC_FORMS_ALL_ORDERED),
+        "periodic": reprocess_forms(),
+        "null_status": switch_on(STATUS_NULL_INGEST),
         "selectable": list(SELECTABLE_STATUSES),
     },
 )
 # Indexed but never normalized (2026-12-25): a periodic report in raw with no core.filing row at all, with no date
 # window. How many are taken, in what order, and what is logged: normalizer/reprocess_queue.py.
-print(','.join(select_for_run(cur, [r[0] for r in cur.fetchall()])))
+selected = select_for_run(cur, [r[0] for r in cur.fetchall()])
+cur.execute(
+    "select cik from core.company where status is null and cik = any(%s)",
+    (selected + [c for c in os.environ.get("DELISTING_CIKS", "").split(",") if c],),
+)
+held = os.environ.get("HELD_STATUS_FILE")
+if held:
+    with open(held, "a") as fh:
+        fh.writelines(r[0] + "\n" for r in cur.fetchall())
+print(','.join(selected))
 PY
 )
 
@@ -262,7 +308,18 @@ PY
 # $CIKS's own form filter can never see). Runs before the early-exit below
 # so a day with zero 10-K/10-Q filings but a real Form 15 filing still gets
 # its status checked.
-STATUS_CIKS=$(printf '%s,%s' "$CIKS" "$DELISTING_CIKS" | tr ',' '\n' | awk 'NF' | sort -u | paste -sd, -)
+STATUS_CIKS=$(printf '%s,%s' "$CIKS" "$DELISTING_CIKS" | tr ',' '\n' | awk 'NF' | sort -u \
+  | { grep -vxF -f "$HELD_STATUS_FILE" || true; } | paste -sd, -)
+HELD_STATUS_CIKS=$(sort -u "$HELD_STATUS_FILE" | awk 'NF' | paste -sd, -)
+rm -f "$HELD_STATUS_FILE"
+if [ -n "$HELD_STATUS_CIKS" ]; then
+  echo "reprocess_recent_filers: status dry run (nothing written) for companies with no status, stale or unknown: ${HELD_STATUS_CIKS}"
+  WOULD=$(uv run scrooner-company-master update-status --ciks "$HELD_STATUS_CIKS" --dry-run) || WOULD="status dry run failed"
+  echo "$WOULD"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf 'Status changes NOT applied (dry run):\n\n```\n%s\n```\n' "$WOULD" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
 if [ -n "$STATUS_CIKS" ]; then
   N_STATUS=$(echo "$STATUS_CIKS" | tr ',' '\n' | wc -l | tr -d ' ')
   echo "reprocess_recent_filers: refreshing status for ${N_STATUS} companies"

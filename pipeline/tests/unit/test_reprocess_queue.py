@@ -9,35 +9,42 @@ from scrooner_pipeline.normalizer import reprocess_queue as q
 
 pytestmark = pytest.mark.unit
 DAY = date(2026, 12, 28)
+ON = {"NIGHTLY_QUEUE_SCALING": "on"}
+
+
+def test_scaling_off_keeps_the_fixed_hundred():
+    assert q.queue_cap({"ELAPSED_SECS": "60"}, others=150) == (100, "fixed cap, NIGHTLY_QUEUE_SCALING off")
+    assert q.queue_cap({"NIGHTLY_QUEUE_SCALING": "true"}, others=0)[0] == 100
+    assert q.queue_cap({"UNNORMALIZED_LIMIT": "1"}, others=0)[0] == 1
 
 
 def test_a_backlog_fits_in_one_night_and_the_ceiling_holds():
     # nightly defaults: (7000 - 60 - 300) // 9 = 737, less 150 already selected
-    assert q.queue_cap({"ELAPSED_SECS": "60"}, others=150) == (587, "run time budget")
-    assert q.queue_cap({"ELAPSED_SECS": "60"}, others=0) == (600, "ceiling UNNORMALIZED_LIMIT")
-    assert q.queue_cap({"UNNORMALIZED_LIMIT": "900", "REPROCESS_BUDGET_SECS": "0"}, others=0) == (818, "stage time cap")
-    assert q.queue_cap({"REPROCESS_BUDGET_SECS": "0", "STAGE_TIMEOUT_SECS": "0"}, others=5000) == (
+    assert q.queue_cap({**ON, "ELAPSED_SECS": "60"}, others=150) == (587, "run time budget")
+    assert q.queue_cap({**ON, "ELAPSED_SECS": "60"}, others=0) == (600, "ceiling UNNORMALIZED_LIMIT")
+    assert q.queue_cap({**ON, "UNNORMALIZED_LIMIT": "900", "REPROCESS_BUDGET_SECS": "0"}, others=0) == (818, "stage time cap")
+    assert q.queue_cap({**ON, "REPROCESS_BUDGET_SECS": "0", "STAGE_TIMEOUT_SECS": "0"}, others=5000) == (
         600,
         "ceiling UNNORMALIZED_LIMIT",
     )
 
 
 def test_time_already_used_and_companies_already_selected_shrink_the_cap():
-    assert q.queue_cap({"ELAPSED_SECS": "3000"}, others=100) == (311, "run time budget")
-    assert q.queue_cap({}, others=400) == (344, "run time budget")
+    assert q.queue_cap({**ON, "ELAPSED_SECS": "3000"}, others=100) == (311, "run time budget")
+    assert q.queue_cap(ON, others=400) == (344, "run time budget")
 
 
 def test_a_full_night_still_takes_the_floor_and_the_ceiling_beats_the_floor():
-    assert q.queue_cap({}, others=1017) == (100, "floor UNNORMALIZED_FLOOR")
-    assert q.queue_cap({"UNNORMALIZED_LIMIT": "1"}, others=1017) == (1, "floor UNNORMALIZED_FLOOR")
+    assert q.queue_cap(ON, others=1017) == (100, "floor UNNORMALIZED_FLOOR")
+    assert q.queue_cap({**ON, "UNNORMALIZED_LIMIT": "1"}, others=1017) == (1, "floor UNNORMALIZED_FLOOR")
 
 
 def test_the_job_cap_counts_the_steps_that_ran_before_the_script():
-    env = {"JOB_STARTED_AT": "1000"}
+    env = {**ON, "JOB_STARTED_AT": "1000"}
     # 72 minutes in: (10800 - 4320 - 300) // 9 = 686
     assert q.queue_cap(env, others=100, now=1000 + 4320) == (586, "job time cap")
     assert q.queue_cap(env, others=100, now=1000 + 60) == (600, "ceiling UNNORMALIZED_LIMIT")
-    assert q.queue_cap({}, others=100, now=10**9) == (600, "ceiling UNNORMALIZED_LIMIT")
+    assert q.queue_cap(ON, others=100, now=10**9) == (600, "ceiling UNNORMALIZED_LIMIT")
 
 
 def test_the_workflow_records_when_the_job_started():
@@ -69,3 +76,9 @@ def test_ranks_come_from_the_universe_file(tmp_path, capsys):
     assert q.load_ranks()["0001045810"] == 1
     assert q.load_ranks(tmp_path / "absent.csv") == {}
     assert "no universe ranks" in capsys.readouterr().err
+
+
+def test_the_workflow_passes_every_switch_defaulting_to_off():
+    text = (Path(__file__).resolve().parents[3] / ".github/workflows/pipeline-refresh.yml").read_text()
+    for name, steps in (("LIVE_REFETCH", 1), ("NEW_FORMS", 2), ("STATUS_NULL_INGEST", 2), ("QUEUE_SCALING", 1)):
+        assert text.count(f"NIGHTLY_{name}: ${{{{ vars.NIGHTLY_{name} || 'off' }}}}") == steps, name

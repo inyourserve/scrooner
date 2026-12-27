@@ -100,6 +100,11 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --project pipeline --locked
       - name: Index latest finalized SEC filing day
+        env:
+          # off unless the repository variable is "on" (common/nightly_switches.py)
+          NIGHTLY_LIVE_REFETCH: ${{ vars.NIGHTLY_LIVE_REFETCH || 'off' }}
+          NIGHTLY_NEW_FORMS: ${{ vars.NIGHTLY_NEW_FORMS || 'off' }}
+          NIGHTLY_STATUS_NULL_INGEST: ${{ vars.NIGHTLY_STATUS_NULL_INGEST || 'off' }}
         run: uv run --project pipeline scrooner-incremental
       # FSN nightly incremental (data-team/strategy/team/FSN-NIGHTLY-INCREMENTAL-DESIGN-2026-11-09.md):
       # the day's new 10-K/10-Q filings of the cohort, built from their own XBRL on EDGAR and run through
@@ -163,6 +168,9 @@ jobs:
           # facts/dedupe for the largest filers (Citigroup, Duke) timed out into dead letters on 2026-12-24.
           PGOPTIONS: "-c statement_timeout=600000"
           NIGHTLY_METRICS: ${{ vars.NIGHTLY_METRICS }}
+          NIGHTLY_NEW_FORMS: ${{ vars.NIGHTLY_NEW_FORMS || 'off' }}
+          NIGHTLY_QUEUE_SCALING: ${{ vars.NIGHTLY_QUEUE_SCALING || 'off' }}
+          NIGHTLY_STATUS_NULL_INGEST: ${{ vars.NIGHTLY_STATUS_NULL_INGEST || 'off' }}
         run: pipeline/scripts/reprocess_recent_filers.sh
 
   operational-gate:

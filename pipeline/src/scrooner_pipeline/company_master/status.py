@@ -134,10 +134,10 @@ SUCCESSOR_NOTICE_WINDOW_DAYS = 90
 # operations gap alert): 'active', and a company with NO status yet (never computed -- it was skipped by every
 # selection, so it got no identity or facts, and no status either; 2026-12-27).
 SELECTABLE_STATUSES = ("active",)  # plus NULL
-# The others are not processed. A new report (or successor notice) sends them to identity + update-status, and
-# if that makes them 'active' the next night's selection takes them: 'delisted' has a confirmed Form 15, 'stale'
-# has nothing for 18 months or reports as a fund, 'unknown' has no qualifying report on record.
-RECHECK_STATUSES = ("delisted", "stale", "unknown")
+# The others are not processed: 'delisted' has a confirmed Form 15, 'stale' has nothing for 18 months or reports
+# as a fund, 'unknown' has no qualifying report on record. A new report sends a delisted one to identity +
+# update-status, and a stale or unknown one (NIGHTLY_STATUS_NULL_INGEST) to identity + update-status --dry-run.
+HELD_RECHECK_STATUSES = ("stale", "unknown")
 
 REGISTERED_FUND_REPORT_FORMS = {"N-CSR", "N-CSR/A", "N-CSRS", "N-CSRS/A"}
 

@@ -16,6 +16,12 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "reprocess_recent_filers.sh"
 
 
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch):
+    for name in ("NIGHTLY_NEW_FORMS", "NIGHTLY_LIVE_REFETCH", "NIGHTLY_QUEUE_SCALING", "NIGHTLY_STATUS_NULL_INGEST"):
+        monkeypatch.setenv(name, "on")
+
+
 def _selection(url: str, **env: str) -> set[str]:
     block = re.search(r"\nCIKS=\$\(.*?<<'PY'\n(.*?)\nPY\n", SCRIPT.read_text(), re.S)
     assert block, "CIKS heredoc not found"
@@ -145,7 +151,7 @@ def test_a_company_with_no_status_is_selected_by_all_three_and_the_others_by_non
 
 
 @pytest.mark.integration
-def test_a_new_report_sends_delisted_stale_and_unknown_companies_to_the_status_recheck(isolated_database_url):
+def test_a_new_report_sends_only_delisted_companies_to_the_written_status_recheck(isolated_database_url):
     with psycopg.connect(isolated_database_url) as conn:
         for n, status in enumerate(("delisted", "stale", "unknown", "active", None)):
             _indexed(conn, f"00000005{n}0", status=status, days_ago=2)
@@ -158,4 +164,71 @@ def test_a_new_report_sends_delisted_stale_and_unknown_companies_to_the_status_r
         timeout=60,
     )
     assert out.returncode == 0, out.stderr
-    assert set(out.stdout.strip().split(",")) == {"0000000500", "0000000510", "0000000520"}
+    assert set(out.stdout.strip().split(",")) == {"0000000500"}
+
+
+@pytest.mark.integration
+def test_with_the_switches_off_the_selection_is_the_old_one(isolated_database_url, monkeypatch):
+    for name in ("NIGHTLY_NEW_FORMS", "NIGHTLY_STATUS_NULL_INGEST", "NIGHTLY_QUEUE_SCALING"):
+        monkeypatch.setenv(name, "off")
+    with psycopg.connect(isolated_database_url) as conn:
+        _indexed(conn, "0000000601")
+        _indexed(conn, "0000000602", form="20-F")
+        _indexed(conn, "0000000603", status=None)
+        _indexed(conn, "0000000604", status=None, days_ago=2, normalized=True)
+    assert _selection(isolated_database_url) == {"0000000601"}
+
+
+FAKE_UV = """#!/usr/bin/env bash
+# the script's heredocs run for real; every other command is only recorded
+if [ "$2" = python3 ]; then shift 2; exec "$REAL_PYTHON" "$@"; fi
+echo "${*:2}" >> "$FAKE_LOG"
+if [[ "$*" == *--dry-run* ]]; then echo "would write 0000000702"; fi
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_no_status_is_written_for_null_stale_or_unknown_companies(isolated_database_url, tmp_path, switch):
+    active, null, stale, unknown, delisted = (f"000000070{n}" for n in range(1, 6))
+    with psycopg.connect(isolated_database_url) as conn:
+        for cik, status in ((active, "active"), (null, None), (stale, "stale"), (unknown, "unknown"), (delisted, "delisted")):
+            _indexed(conn, cik, status=status, days_ago=2)
+    uv = tmp_path / "uv"
+    uv.write_text(FAKE_UV)
+    uv.chmod(0o755)
+    log, summary = tmp_path / "calls.log", tmp_path / "summary.md"
+    log.write_text("")
+    out = subprocess.run(
+        ["bash", str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={
+            **os.environ,
+            "DATABASE_URL": isolated_database_url,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "REPROCESS_PATH_PREFIX": str(tmp_path),
+            "REAL_PYTHON": sys.executable,
+            "REPROCESS_SHARDS": "1",
+            "STAGE_TIMEOUT_SECS": "0",
+            "FAKE_LOG": str(log),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "NIGHTLY_STATUS_NULL_INGEST": switch,
+        },
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+    calls = log.read_text().splitlines()
+    status = [c for c in calls if c.startswith("scrooner-company-master update-status")]
+    writes = [c for c in status if "--dry-run" not in c]
+    dry = [c for c in status if "--dry-run" in c]
+    # active as before; delisted is PR 37's recheck, not this switch's
+    assert writes == [f"scrooner-company-master update-status --ciks {active},{delisted}"]
+    facts = next(c for c in calls if c.startswith("scrooner-normalize facts"))
+    identity = [c for c in calls if c.startswith("scrooner-normalize identity")]
+    if switch == "on":
+        assert dry == [f"scrooner-company-master update-status --ciks {null},{stale},{unknown} --dry-run"]
+        assert null in facts and any(stale in c and unknown in c for c in identity)
+        assert "NOT applied" in summary.read_text() and "would write 0000000702" in summary.read_text()
+    else:
+        assert dry == [] and null not in facts and not any(stale in c or unknown in c for c in identity)

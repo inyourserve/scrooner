@@ -18,6 +18,12 @@ from scrooner_pipeline.jobs import incremental
 CIK = "0000000041"
 
 
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch):
+    for name in ("NIGHTLY_NEW_FORMS", "NIGHTLY_LIVE_REFETCH", "NIGHTLY_QUEUE_SCALING", "NIGHTLY_STATUS_NULL_INGEST"):
+        monkeypatch.setenv(name, "on")
+
+
 def _published(n: int) -> list[date]:
     days, d = [], date.today() - timedelta(days=1)
     while len(days) < n:
@@ -139,3 +145,12 @@ def test_a_date_is_not_indexed_until_its_filers_were_refreshed(run, monkeypatch)
     )
     out = _invoke("--max-dates", "2")
     assert "target_dates=['%s', '%s']" % (published[0], published[1]) in out.output
+
+
+@pytest.mark.integration
+def test_the_live_refetch_is_off_without_its_switch(run, monkeypatch):
+    published, indexed, refreshed = run
+    monkeypatch.setenv("NIGHTLY_LIVE_REFETCH", "off")
+    before = refreshed.count("live")
+    out = _invoke("--max-dates", "1")
+    assert refreshed.count("live") == before and "live refetch: off" in out.output

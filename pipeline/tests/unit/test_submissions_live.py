@@ -18,6 +18,12 @@ TODAY = date(2026, 12, 27)
 A, B = "0000000051", "0000000052"
 
 
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch):
+    for name in ("NIGHTLY_NEW_FORMS", "NIGHTLY_LIVE_REFETCH", "NIGHTLY_QUEUE_SCALING", "NIGHTLY_STATUS_NULL_INGEST"):
+        monkeypatch.setenv(name, "on")
+
+
 def _payload(accessions: list[str], pages: int = 0) -> bytes:
     body = {
         "name": "CO",
@@ -88,6 +94,10 @@ def world(isolated_database_url, monkeypatch):
 
 
 def _listed(conn, cik: str, accession: str, form="10-Q", filed=date(2026, 12, 1)):
+    conn.execute(
+        "insert into core.company (cik, company_name, status) values (%s, 'CO', 'active') on conflict (cik) do nothing",
+        (cik,),
+    )
     conn.execute(
         "insert into raw.sec_filing_documents (cik, accession_number, form, filing_date, source_url)"
         " values (%s, %s, %s, %s, 'u')",
@@ -186,15 +196,27 @@ def test_run_stats_carry_no_row_count_words(world):
     assert _row_counts(live.refetch_missing_submissions(conn, today=TODAY)) == {}
 
 
-def test_companies_the_nightly_processes_are_asked_first_including_those_with_no_status(world):
+def test_only_companies_the_nightly_processes_are_asked(world, monkeypatch):
     conn, _, sec = world
     for cik, status in ((A, "delisted"), (B, None)):
         conn.execute("insert into core.company (cik, company_name, status) values (%s, 'CO', %s)", (cik, status))
         _listed(conn, cik, f"{cik}-1")
-    for day in range(20):  # whatever the daily hash says
-        sec.requests.clear()
-        live.refetch_missing_submissions(conn, max_requests=1, today=TODAY + timedelta(days=day))
-        assert sec.requests == [f"{live.LIVE_BASE}CIK{B}.json"]
+    conn.execute(
+        "insert into raw.sec_filing_documents (cik, accession_number, form, filing_date, source_url)"
+        " values ('0000000053', 'z-1', '10-Q', '2026-12-01', 'u')"  # no core.company row
+    )
+    conn.commit()
+    assert live.refetch_missing_submissions(conn, today=TODAY)["candidates"] == 1
+    assert sec.requests == [f"{live.LIVE_BASE}CIK{B}.json"]
+    monkeypatch.setenv("NIGHTLY_STATUS_NULL_INGEST", "off")
+    assert live.refetch_missing_submissions(conn, today=TODAY)["candidates"] == 0
+
+
+def test_new_forms_are_refetched_only_with_their_switch(world, monkeypatch):
+    conn, _, sec = world
+    _listed(conn, A, "a-1", form="20-F")
+    monkeypatch.setenv("NIGHTLY_NEW_FORMS", "off")
+    assert live.refetch_missing_submissions(conn, today=TODAY)["candidates"] == 0
 
 
 def test_a_failed_request_spends_the_cap_too(world):
