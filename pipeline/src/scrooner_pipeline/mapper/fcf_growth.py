@@ -27,6 +27,7 @@ import structlog
 
 from scrooner_pipeline.common import usd_guard
 from scrooner_pipeline.common.errors import log_error, safe_rollback
+from scrooner_pipeline.mapper.derived_vintage import NOT_VERIFIED
 from scrooner_pipeline.mapper.ttm import _growth_value
 
 logger = structlog.get_logger()
@@ -65,6 +66,25 @@ def _load_fcf_fy_history(
     return result
 
 
+def _load_held_fcf(
+    conn: psycopg.Connection, company_id: int, fcf_metric_id: int
+) -> dict[int, str]:
+    """fiscal_year -> reason, for the FY FCF cells held as not yet verified."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select p.fiscal_year, mv.is_null_reason
+            from analytics.metric_value mv
+            join core.period p
+              on p.company_id = mv.company_id and p.end_date = mv.period_end and p.fiscal_period = 'FY'
+            where mv.company_id = %s and mv.metric_definition_id = %s
+              and mv.period_label = 'FY' and mv.value is null and mv.is_null_reason like %s
+            """,
+            (company_id, fcf_metric_id, f"{NOT_VERIFIED}%"),
+        )
+        return {fy: reason for fy, reason in cur.fetchall() if fy is not None}
+
+
 def _fy_period_dates(conn: psycopg.Connection, company_id: int, fiscal_year: int):
     with conn.cursor() as cur:
         cur.execute(
@@ -78,19 +98,21 @@ def calculate_fcf_growth_for_company(
     conn: psycopg.Connection, company_id: int, metric_ids: dict[str, int]
 ) -> dict:
     fcf_history = _load_fcf_fy_history(conn, company_id, metric_ids["fcf"])
+    held = _load_held_fcf(conn, company_id, metric_ids["fcf"])
     rows: list[dict] = []
 
     for metric_name, lag_years in LAG_YEARS.items():
         if metric_name not in metric_ids:
             continue
-        for fy in sorted(fcf_history.keys()):
+        for fy in sorted(fcf_history.keys() | held.keys()):
             prior_fy = fy - lag_years
             period = _fy_period_dates(conn, company_id, fy)
             start, end = period if period else (None, None)
             if start is None:
                 continue
 
-            if prior_fy not in fcf_history:
+            blocked = held.get(fy) or held.get(prior_fy)
+            if blocked or prior_fy not in fcf_history:
                 rows.append(
                     {
                         "company_id": company_id,
@@ -99,7 +121,7 @@ def calculate_fcf_growth_for_company(
                         "period_end": end,
                         "period_label": "FY",
                         "value": None,
-                        "is_null_reason": f"missing:fcf({prior_fy})",
+                        "is_null_reason": blocked or f"missing:fcf({prior_fy})",
                         "source_fact_ids": None,
                     }
                 )
