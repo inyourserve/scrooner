@@ -1,12 +1,11 @@
 """scripts/ci/check_docmap_template_subset.py, run the way CI runs it (a subprocess)."""
 
-import csv
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from scrooner_pipeline.mapper.top100_coverage import SPECIAL_CANDIDATES
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/ci/check_docmap_template_subset.py"
@@ -30,8 +29,7 @@ def _fixture(
     _write(
         root,
         POINTS,
-        "company_id,data_point\n1,cfo\n1,cfo_resolved\n1,revenue_sanity_resolved\n1,market_cap\n"
-        + points,
+        "company_id,data_point\n1,cfo\n1,market_cap\n" + points,
     )
     _write(root, BASELINE, f"data_point,source\nmarket_cap,{POINTS}\n" + baseline)
 
@@ -41,7 +39,7 @@ def _run(root: Path | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(args, capture_output=True, text=True)
 
 
-def test_baselined_points_aliases_and_out_rows_pass(tmp_path):
+def test_baselined_points_and_out_rows_pass(tmp_path):
     _fixture(tmp_path)
     res = _run(tmp_path)
     assert res.returncode == 0, res.stdout + res.stderr
@@ -54,9 +52,13 @@ def test_a_new_docmap_point_fails(tmp_path):
     assert f"NOT IN REGISTRY: net_change_in_cash ({DOCMAP})" in res.stdout
 
 
-def test_a_suffixed_docmap_id_is_not_an_alias(tmp_path):
-    _fixture(tmp_path, docmap="cfo_resolved,mapped\n")
-    assert _run(tmp_path).returncode == 1
+@pytest.mark.parametrize("where", ["docmap", "points"])
+def test_a_suffixed_id_is_not_the_registry_point(tmp_path, where):
+    row = "cfo_resolved,mapped\n" if where == "docmap" else "1,cfo_resolved\n"
+    _fixture(tmp_path, **{where: row})
+    res = _run(tmp_path)
+    assert res.returncode == 1
+    assert "NOT IN REGISTRY: cfo_resolved (" in res.stdout
 
 
 def test_a_new_template_point_fails_even_if_baselined_for_another_source(tmp_path):
@@ -95,15 +97,3 @@ def test_this_repository_passes_and_ci_runs_the_check():
     assert res.returncode == 0, res.stdout + res.stderr
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     assert "run: python3 scripts/ci/check_docmap_template_subset.py\n" in ci
-
-
-def test_aliases_match_the_coverage_candidates():
-    from importlib.util import module_from_spec, spec_from_file_location
-
-    spec = spec_from_file_location("check_docmap_template_subset", SCRIPT)
-    mod = module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    with (ROOT / REGISTRY).open(newline="") as fh:
-        registry = {r["data_point"] for r in csv.DictReader(fh)}
-    for alias, dp in mod.ALIASES.items():
-        assert dp in registry and alias in SPECIAL_CANDIDATES[dp]

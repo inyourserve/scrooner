@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Every docmap template point must be a data point of metrics/registry/data_points.csv (the one template source).
 
-Sources checked:
+One rule, exact id. Sources checked:
   data-team/companies/reads/<T>-docmap-*.csv   the latest file per ticker, what top100_coverage.company_template reads;
-                                               rows with status OUT are not cells. Exact id only: a suffixed id would be
-                                               a second row in the template.
+                                               rows with status OUT are not cells.
   data-team/47-fsn-store/company_tag_map/template_points*.csv
-                                               concept-grain lists; `<dp>_resolved` and revenue_sanity_resolved name the
-                                               same data point as <dp> (top100_coverage.candidates).
 
 The baseline file (data_point,source) holds the points that were outside the registry when the check was added. It only
 shrinks: a new (point, source) fails, and so does an entry that is no longer outside the registry. Standard library only.
@@ -25,7 +22,6 @@ REGISTRY = "pipeline/src/scrooner_pipeline/metrics/registry/data_points.csv"
 READS = "data-team/companies/reads"
 TEMPLATE_DIR = "data-team/47-fsn-store/company_tag_map"
 BASELINE = "scripts/ci/docmap_template_outside_registry_baseline.csv"
-ALIASES = {"revenue_sanity_resolved": "revenue"}
 
 
 def _rows(path: Path, *need: str) -> list[dict[str, str]]:
@@ -55,9 +51,8 @@ def outside_registry(root: Path) -> set[tuple[str, str]]:
                 found.add((r["data_point"], f.relative_to(root).as_posix()))
     for f in sorted((root / TEMPLATE_DIR).glob("template_points*.csv")):
         for r in _rows(f, "data_point"):
-            dp = r["data_point"]
-            if ALIASES.get(dp, dp.removesuffix("_resolved")) not in registry:
-                found.add((dp, f.relative_to(root).as_posix()))
+            if r["data_point"] not in registry:
+                found.add((r["data_point"], f.relative_to(root).as_posix()))
     return found
 
 
