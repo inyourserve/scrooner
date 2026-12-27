@@ -559,6 +559,211 @@ def apply_own_section_totals(rows, filings):
     return rows
 
 
+def _column(compfacts, accession, end):
+    """element -> the one annual value the filing's column for the year ending `end` states (X229: finest print)."""
+    from scrooner_pipeline.mapper import cell_rules
+    facts = collections.defaultdict(set)
+    for t, q, v, d in standard_inputs._facts(compfacts.get(accession), 4):
+        if d == end and int(q) == 4: facts[t].add(D(v))
+    out = {}
+    for t, vs in facts.items():
+        v = cell_rules.finest_print(vs) if len(vs) > 1 else next(iter(vs))
+        if v is not None: out[t] = v
+    return out
+
+
+def _column_section(dp, own_tags, column, pos, arcs, ties):
+    """The elements of one filing column that are this cash-flow section's total; None when the column does not give it. A
+    printed total; else the continuing line, with the discontinued line when the statement prints it as a part. A continuing
+    line alone stands for a sum that had a discontinued part only when the column ties to its own cash change. Elements not
+    on the statement's face: the cell's own, when the column has them all."""
+    from scrooner_pipeline.mapper import cell_rules
+    total, cont, disc = cell_rules.SECTION_TOTALS[dp]
+    if total in pos and total in column: return [total]
+    if cont in pos and cont in column:
+        if disc in pos:
+            if cell_rules.section_line_holds_disc(dp, pos, arcs): return [cont]
+            if cell_rules.section_parts_printed(dp, pos, arcs):
+                if disc in column: return [cont, disc]
+                return [cont] if ties else None   # no figure for the year on the printed line, and the column ties without it
+        had_disc = disc in own_tags or total in own_tags
+        return [cont] if ties or not had_disc else None
+    return own_tags if disc not in own_tags and all(t in column for t in own_tags) else None
+
+
+def apply_one_column_sections(rows, before, compfacts, filings):
+    """Ritwik 2026-12-26 (ADC FY2014): one year's cash-flow sections come from ONE filing column. When the latest print moved
+    a section of a year to a later column, every other section of that year is read from that column too (the rounded-copy
+    guard does not hold one back); when any of them cannot be read there, every section of the year goes back to what it was
+    (`before`: id(row) -> the row before the latest print). All move or none."""
+    from scrooner_pipeline.mapper import cell_rules
+    faces = {f['a']: _cf_face(f) for f in filings}
+    filed = {f['a']: (str(f.get('fd') or ''), f['a']) for f in filings}
+    years = collections.defaultdict(list)
+    for r in rows:
+        if r['data_point'] in cell_rules.SECTION_TOTALS and r.get('value') not in (None, ''):
+            years[(r['cik'], str(r['period_end']))].append(r)
+    for (_, end), cells in years.items():
+        moved = [r for r in cells if id(r) in before and r['accession'] != before[id(r)]['accession']]
+        if not moved: continue
+        target = max((r['accession'] for r in moved), key=lambda a: filed.get(a, ('', a)))
+        column = _column(compfacts, target, end)
+        pos, _, arcs = faces.get(target, ({}, {}, set()))
+        ties = cell_rules.cash_tie(column, pos) is not None
+        changes = []
+        for r in cells:
+            if r['accession'] == target: continue
+            ns = LP_NODE.findall((r.get('nodes') or '').split(' | ')[0])
+            parts = None if not ns or any(neg or dim for neg, _, dim, _, _ in ns) else _column_section(r['data_point'], [t for _, t, _, _, _ in ns], column, pos, arcs, ties)
+            if parts is None: changes = None; break
+            new = sum(column[t] for t in parts)
+            if new != D(r['value']): changes.append((r, parts, new))   # an equal figure is printed by that column already
+        if changes is None:
+            for r in moved:
+                old = before[id(r)]
+                r.clear(); r.update(old)
+                r['why'] = f"{r.get('why') or ''}; not moved to {target}: not every cash-flow section of the year can be read from that column (one column per year)"
+            continue
+        for r, parts, new in changes:
+            old = D(r['value'])
+            r.update(value=new, accession=target, column='comparative', tags='+'.join(parts),
+                     status='component_sum' if len(parts) > 1 else 'mapped',
+                     nodes='; '.join(f"{t}={column[t]} [{f'R{pos[t][0]}.htm:{pos[t][1]}' if t in pos else 'NOTE'}@{target}]" for t in parts),
+                     why=f"latest print: one column per year, the year's cash-flow sections are read from {target}: {new} (was {old})")
+            flags = [x for x in (r.get('flags') or '').split(';') if x and x != cell_rules.SECTION_SUM_BADGE and x != 'latest_print']
+            r['flags'] = ';'.join(flags + ['latest_print'] + ([cell_rules.SECTION_SUM_BADGE] if len(parts) > 1 else []))
+    return rows
+
+
+# derived metric -> its inputs (registry formulas); a cell of one of them mixes vintages or perimeters when its inputs do
+DERIVED_INPUTS = {'net_change_in_cash': ('cfo', 'cash_flow_investing', 'cash_flow_financing'), 'fcf': ('cfo', 'capex'),
+                  'fcf_margin': ('cfo', 'capex', 'revenue'), 'fcf_gt_net_income': ('cfo', 'capex', 'net_income'),
+                  'ocf_to_net_income': ('cfo', 'net_income'), 'capex_pct_revenue': ('capex', 'revenue')}
+_DISC_CASH = re.compile(r'Cash|Capital|PaymentsTo|Proceeds')
+
+
+def _parts(r):
+    """[(element, value)] of a cell's nodes and the set of filings they are read from."""
+    text = (r.get('nodes') or '').split(' | ')[0]
+    ns = [(t, D(v)) for _, t, _, v, _ in LP_NODE.findall(text)]
+    return ns, set(re.findall(r'@(\d{10}-\d\d-\d{6})', text)) or {r['accession']}
+
+
+def _prints_all(column, inputs, accession):
+    """Every part of every input is in this filing's column (its own cells, or the same element within the coarser unit)."""
+    for r in inputs:
+        parts, src = _parts(r)
+        if src == {accession}: continue
+        if not parts: return False
+        for el, v in parts:
+            base = el.replace('ContinuingOperations', '')
+            if v and not any(t.replace('ContinuingOperations', '') == base and abs(abs(x) - abs(v)) <= min(max(_unit(x), _unit(v)), D(10 ** 6)) / 2 for t, x in column.items()):
+                return False
+    return True
+
+
+def latest_face_print(cik, end, filings, faces, column):
+    """(value, citation) of the net change the latest authority-eligible FACE column prints for the year ending `end`
+    (doc 02 authority eligibility: a 10-K up to two years and 10 days after; decision 12). Only a line on the filing's own
+    cash-flow statement counts, never a note. A later rounded reprint never replaces the finer figure (ruling 15): the
+    latest filing printing that figure is cited. None when no eligible face column prints it."""
+    from scrooner_pipeline.common.authority import face_column_eligible
+    from scrooner_pipeline.mapper import cell_rules
+    year_end = date.fromisoformat(end)
+    prints = []
+    for f in sorted((f for f in filings if f.get('cik') == cik and f.get('p')), key=lambda f: (str(f.get('fd') or ''), str(f.get('acc') or ''), f['a']), reverse=True):
+        period = date.fromisoformat(str(f['p']))
+        if period < year_end or not face_column_eligible('10-K', period, year_end, 'duration'): continue
+        pos, _, arcs = faces[f['a']]
+        col = {t: v for t, v in column(f['a'], end).items() if t in pos}
+        value = cell_rules.printed_net_change(col, pos, arcs)
+        if value is None: continue
+        line, includes_fx = cell_rules.net_change_line(col, pos, arcs)
+        used = [line] + ([] if includes_fx else [t for t in cell_rules._fx_lines(col, pos) if col[t]])
+        cite = f"R{pos[line][0]}.htm:{'+'.join(str(pos[t][1]) for t in used)}@{f['a']}"
+        prints.append((value, cite, list(col.values())))
+    best = cell_rules.latest_finest_print(prints)
+    return None if best is None else (best[0], best[1])
+
+
+def apply_derived_holds(rows, compfacts, filings):
+    """Ritwik 2026-12-26 condition 2: a derived cell whose inputs mix vintages (no one filing column prints all of them) or
+    perimeters (doc 02 ruling 6) is not verified: flag derived_hold:<metric>:<code> on its first input. net_change_in_cash
+    with all three sections in one column that ties serves the printed net change of that year's latest eligible face column
+    (latest_face_print): flag printed_net_change=<value>|<sum>|<citation>; printed_net_change_hold when that column states
+    another figure than the sections' column."""
+    from scrooner_pipeline.mapper import cell_rules
+    faces = {f['a']: _cf_face(f) for f in filings}
+    periods = {f['a']: str(f.get('p') or '') for f in filings}
+    columns = {}
+    def column(a, end):
+        if (a, end) not in columns: columns[(a, end)] = _column(compfacts, a, end)
+        return columns[(a, end)]
+    def printed_column(a, end):   # compfacts has the earlier columns only: the filing's own year is its face values
+        return {**faces[a][1], **column(a, end)} if periods.get(a, '').replace('-', '') == end.replace('-', '') else column(a, end)
+    years = collections.defaultdict(dict)
+    for r in rows:
+        if r['data_point'] in {d for v in DERIVED_INPUTS.values() for d in v} and r.get('value') not in (None, '') and r.get('status') in VALUED:
+            years[(r['cik'], str(r['period_end']))][r['data_point']] = r
+    for (cik, end), cells in years.items():
+        for metric, names in DERIVED_INPUTS.items():
+            if not all(n in cells for n in names): continue
+            inputs = [cells[n] for n in names]
+            accs = set().union(*(_parts(r)[1] for r in inputs))
+            one = [a for a in sorted(accs) if _prints_all(column(a, end), inputs, a)] if len(accs) > 1 else sorted(accs)
+            if metric == 'net_change_in_cash':
+                served = sum(D(r['value']) for r in inputs)
+                printed = None
+                for a in reversed(one):
+                    col, pos = printed_column(a, end), faces.get(a, ({},))[0]
+                    sections = [col.get(t, col.get(c, 0) + col.get(d, 0)) for t, c, d in cell_rules.SECTION_TOTALS.values()]
+                    if all(abs(D(r['value']) - s) <= min(_unit(r['value']), D(10 ** 6)) / 2 for r, s in zip(inputs, sections)):
+                        printed = cell_rules.printed_net_change(col, pos, faces.get(a, ({}, {}, set()))[2])
+                    if printed is not None: break
+                if printed is not None:   # the printed line is served: nothing is derived from the inputs
+                    latest = latest_face_print(cik, end, filings, faces, printed_column)
+                    if latest is not None:
+                        same = latest[0] == printed or cell_rules.finest_print([latest[0], printed]) == latest[0]
+                        flag = f'printed_net_change={latest[0]}|{served}|{latest[1]}' if same else 'printed_net_change_hold=printed_line_superseded'
+                        inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), flag) if x)
+                        continue
+            codes = [] if one else ['mixed_vintage_inputs']
+            disc = {t for a in accs for t, v in column(a, end).items() if 'DiscontinuedOperation' in t and v and _DISC_CASH.search(t) and not re.match(r'(Income|Gain|Loss)', t)}
+            if disc:
+                tags = {n: {t for t, _ in _parts(r)[0]} for n, r in zip(names, inputs)}
+                kind = lambda n: ('total' if any('DiscontinuedOperation' in t for t in tags[n]) else
+                                  'continuing' if any(t.endswith('ContinuingOperations') for t in tags[n]) else 'plain')
+                activity = {'cfo': 'Operating', 'cash_flow_investing': 'Investing', 'cash_flow_financing': 'Financing'}
+                short = [n for n in names if n in activity and kind(n) == 'continuing' and any(activity[n] + 'Activities' in t for a in _parts(cells[n])[1] for t in column(a, end) if t in disc)]
+                if short and any(n in activity and n not in short for n in names): codes.append('mixed_perimeter_inputs')
+                elif 'capex' in names and 'cfo' in names and kind('cfo') != 'continuing' and kind('capex') != 'total' and (
+                        kind('cfo') == 'total' or any('OperatingActivities' in t and t in disc for a in _parts(cells['cfo'])[1] for t in column(a, end))):
+                    codes.append('mixed_perimeter_inputs')
+            for code in codes[:1]:
+                inputs[0]['flags'] = ';'.join(x for x in (inputs[0].get('flags', ''), f'derived_hold:{metric}:{code}') if x)
+    return rows
+
+
+def own_prints(rows):
+    """(cik, period_end, data point) -> the own filing's figure, taken before the latest print moves a year."""
+    dps = {d for v in DERIVED_INPUTS.values() for d in v}
+    return {(r['cik'], str(r['period_end']), r['data_point']): D(r['value']) for r in rows
+            if r['data_point'] in dps and r.get('value') not in (None, '') and (r.get('column') or 'own') == 'own'}
+
+
+def mark_restated_years(rows, own):
+    """Flag restated_year=<own print> on a year whose served figure is not the own filing's (empty: it has none): a Q4
+    cut from it and the own-year nine months would mix vintages (Ritwik 2026-12-26)."""
+    dps = {d for v in DERIVED_INPUTS.values() for d in v}
+    for r in rows:
+        if r['data_point'] not in dps or r.get('value') in (None, '') or r.get('status') not in VALUED: continue
+        was = own.get((r['cik'], str(r['period_end']), r['data_point']))
+        if was is None and (r.get('column') or 'own') == 'own': continue
+        if was is not None and abs(D(r['value']) - was) <= min(_unit(was), D(10 ** 6)) / 2: continue
+        r['flags'] = ';'.join(x for x in (r.get('flags', ''), f"restated_year={'' if was is None else was}") if x)
+    return rows
+
+
 def apply_badged_latest_print(rows, compfacts, filings, served_late):
     """X87 for the lines served badged after the latest print ran (X133, X137, X143; `served_late` = id() of the rows that were
     still `combined` then): JNJ FY2015 cf_ap_change -3 -> 287."""
@@ -4496,7 +4701,11 @@ if __name__ == '__main__':
     rows = apply_bank_cash(rows, notefacts, compfacts, filings)
     rows = apply_lease_latest_print(rows, compfacts, filings)
     rows = apply_own_section_totals(rows, filings)   # X228
+    from scrooner_pipeline.mapper import cell_rules
+    own = own_prints(rows)
+    before = {id(r): dict(r) for r in rows if r['data_point'] in cell_rules.SECTION_TOTALS}
     rows = apply_latest_print(rows, compfacts, filings)
+    rows = apply_one_column_sections(rows, before, compfacts, filings)
     SPLITS = split_events(rows, filings, notefacts, compfacts)   # X142: from the latest-print pairs, before any later pass rewrites them
     rows = apply_amort_finer_print(rows, compfacts)   # X116
     rows = apply_rounded_share_count(rows, memberfacts)   # X111
@@ -4528,6 +4737,8 @@ if __name__ == '__main__':
     rows = apply_non_trade_ar_change(rows, filings)   # X242: after every fill and combined step
     rows = apply_da_note_check(rows, filings, notefacts, compfacts)   # X243: the same, over the served D&A note cells
     rows = apply_debt_cost_not_da(rows, filings, notefacts, compfacts)   # X260: the same, over every D&A cell
+    rows = apply_derived_holds(rows, compfacts, filings)   # over the served cells
+    rows = mark_restated_years(rows, own)
     for r in rows:
         if str(r.get('accession', '')).startswith('BEFORE:'): r['accession'] = ''   # a year no 10-K covers and no later column printed
     keys = ['ticker', 'cik', 'accession', 'period_end', 'data_point', 'status', 'tags', 'value', 'r_page', 'nodes', 'why', 'source', 'calc_check', 'flags']

@@ -37,6 +37,8 @@ class _Conn:
             def fetchall(self):
                 if "canonical_concept" in self.sql:
                     return conn.concepts
+                if "unnest(v.source_fact_ids)" in self.sql:
+                    return []  # usd_guard: no stored value has a source fact
                 if "analytics.metric_value" in self.sql:
                     return conn.stored
                 return []  # no facts found for this company

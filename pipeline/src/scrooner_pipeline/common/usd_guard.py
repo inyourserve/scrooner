@@ -7,6 +7,12 @@ Every amount (registry value_type `currency`, per-share amounts included) and ev
 native amount) is blanked with reason `non_usd_reporting`. A metric the registry does not know is blanked too (fail closed).
 Until the USD layer supplies converted inputs there is no exception.
 
+A company read as a USD reporter can still have a period whose figure is only in another currency (a convenience
+translation beside a CNY statement: MLGO FY2021, SJ FY2019). A stored value computed from such a fact is held too: an
+amount with any input in another currency, a ratio whose inputs mix currencies (MLGO fcf: CNY cfo less USD capex).
+Not another currency: a fact with an equal USD copy in the same filing (a filer's unit-tag slip, UNM EPS "AUD"), and
+the unit "USN" (next-day US dollar, SMTK).
+
 `enforce` is called by every writer of analytics.metric_value inside its own transaction, so a withheld value is never
 committed; it covers every stored row of the company, including rows a calculator keeps or does not rewrite. The screener applies
 the same rule on read (screener/resolve.py), so rows written before the guard stop being served at the next snapshot rebuild.
@@ -25,6 +31,29 @@ from scrooner_pipeline.common import reporting_currency as rcur
 from scrooner_pipeline.metrics.registry import load_registry
 
 logger = structlog.get_logger()
+
+FOREIGN_INPUT_REASON = "not yet verified: printed_currency_mismatch"
+
+# one row per source fact of each stored value of one company (source_fact_ids are core.fact ids): its unit, and whether
+# the same filing states the same figure for the same element and period in US dollars
+SOURCE_UNITS_SQL = """
+select v.id, d.metric_name, u.unit_name, exists (
+    select 1 from core.fact t
+    join core.unit tu on tu.id = t.unit_id
+    where t.company_id = f.company_id and t.filing_id = f.filing_id and t.concept_id = f.concept_id
+      and t.period_id = f.period_id and t.value = f.value
+      and lower(tu.unit_name) = 'usd' || substr(lower(u.unit_name), length(split_part(u.unit_name, '/', 1)) + 1)
+)
+from analytics.metric_value v
+join analytics.metric_definition d on d.id = v.metric_definition_id
+cross join lateral unnest(v.source_fact_ids) s(fact_id)
+join core.fact f on f.id = s.fact_id
+join core.unit u on u.id = f.unit_id
+where v.company_id = %s and v.value is not null
+"""
+
+# units that are the US dollar under another code
+USD_UNITS = ("USD", "USN")
 
 # USD although price-based: share count x USD price, no amount from the filing.
 USD_WITHOUT_FILING_AMOUNT = frozenset({"market_cap"})
@@ -99,7 +128,7 @@ def enforce(conn: Any, company_id: int) -> int:
         known[company_id] = non_usd_companies(conn, [company_id]).get(company_id)
     ccy = known[company_id]
     if not ccy:
-        return 0
+        return _hold_foreign_inputs(conn, company_id)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -114,3 +143,31 @@ def enforce(conn: Any, company_id: int) -> int:
         blanked = cur.rowcount
     logger.info("usd_guard.blanked", company_id=company_id, currency=ccy, rows=blanked)
     return blanked
+
+
+def _hold_foreign_inputs(conn: Any, company_id: int) -> int:
+    """Blank a USD reporter's stored values computed from a fact in another currency. Returns the number blanked."""
+    neutral = currency_neutral_metrics()
+    with conn.cursor() as cur:
+        cur.execute(SOURCE_UNITS_SQL, (company_id,))
+        inputs: dict[tuple[int, str], set[str]] = {}
+        for value_id, metric, unit, usd_twin in cur.fetchall():
+            code = rcur.currency_of_uom(unit.split("/")[0])
+            if code is not None:
+                inputs.setdefault((value_id, metric), set()).add(
+                    "USD" if usd_twin or code in USD_UNITS else code
+                )
+        held = [
+            value_id
+            for (value_id, metric), found in inputs.items()
+            if (len(found) > 1 if metric in neutral else found - {"USD"})
+        ]
+        if not held:
+            return 0
+        cur.execute(
+            "update analytics.metric_value set value = null, is_null_reason = %s, source_fact_ids = null, "
+            "badge = null where id = any(%s)",
+            (FOREIGN_INPUT_REASON, held),
+        )
+    logger.info("usd_guard.foreign_inputs", company_id=company_id, rows=len(held))
+    return len(held)

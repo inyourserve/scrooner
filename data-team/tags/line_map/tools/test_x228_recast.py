@@ -6,13 +6,14 @@ Values and accessions are the real filings' (FILING-CHECKED, sec.gov R pages, 20
   PFE FY2015 total assets R4 of 0000078003-17-000014 167,381; FY2017 cfi 4,740; MRK FY2020 taxes R99 of 0001628280-23-005061 2,740
   LRCX FY2017 cfi R6 of 0000707549-19-000124 (2,052,829K); JNJ FY2015 cf_ap_change 287; MA FY2016 sbc 149"""
 import json, os, subprocess, sys
+from datetime import date
 from decimal import Decimal as D
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import resolve_all
-from scrooner_pipeline.mapper import cell_rules
+from scrooner_pipeline.mapper import cell_rules, derived_vintage
 from scrooner_pipeline.metrics import registry
 
 
@@ -141,9 +142,9 @@ def test_x231_an_investment_income_line_in_the_other_income_band_is_not_also_int
     assert resolve_all.apply_combined_badged_lines([ii()], [f])[0]['status'] == 'mapped'   # no band holds it: served as before
 
 
-def _cf(a, lines, calc=''):
+def _cf(a, lines, calc='', p='2015-12-31', cik='1', fd=''):
     """A filing's cash-flow face: lines = (tag, line, own value)."""
-    return dict(a=a, calc=calc, lines='~'.join(f'CF|9|{n}|{t}|0|0|role|label|{v}' for t, n, v in lines))
+    return dict(a=a, calc=calc, p=p, cik=cik, fd=fd, lines='~'.join(f'CF|9|{n}|{t}|0|0|role|label|{v}' for t, n, v in lines))
 
 
 def _section(dp, own, later_disc_line=48):
@@ -451,3 +452,573 @@ def test_acceptance_time_never_reorders_filings_of_different_dates(fd16, fd17):
     comp = {'A16': f'{inv}|4|191297042|2015-12-31', 'A17': f'{inv}|4|188071035|2015-12-31'}
     r = resolve_all.apply_latest_print([mk(2015, 'OWN', '1'), mk(2016, 'A16', '2'), mk(2017, 'A17', '3')], comp, faces)[0]
     assert r['value'] == D(188071035) and r['accession'] == 'A17'
+
+
+# ---- Ritwik 2026-12-26 serve conditions: one column per year, derived holds, printed net change ----
+SEC3 = ('cfo', 'cash_flow_investing', 'cash_flow_financing')
+TOT = {d: cell_rules.SECTION_TOTALS[d][0] for d in SEC3}
+CNT = {d: cell_rules.SECTION_TOTALS[d][1] for d in SEC3}
+DIS = {d: cell_rules.SECTION_TOTALS[d][2] for d in SEC3}
+CHG = 'CashAndCashEquivalentsPeriodIncreaseDecrease'
+
+
+def _cell(dp, acc, value, tag, ticker='X', end='2014-12-31', **kw):
+    return dict(dict(cik='1', ticker=ticker, data_point=dp, period_end=end, accession=acc, status='mapped', value=str(value),
+                     tags=tag, nodes=f'{tag}={value} [R6.htm:1]', column='own', flags='', why=''), **kw)
+
+
+def _resolve_sections(rows, columns, faces, end):
+    comp = {a: '~'.join(f'{t}|4|{v}|{end}' for t, v in c.items()) for a, c in columns.items()}
+    before = {id(r): dict(r) for r in rows}
+    rows = resolve_all.apply_latest_print(rows, comp, faces)
+    return resolve_all.apply_one_column_sections(rows, before, comp, faces)
+
+
+def test_adc_the_precise_investing_total_moves_with_the_other_two_sections():
+    """ADC FY2014: own 10-K 0001144204-15-014605 (dollars), FY2016 10-K 0001144204-17-010652 (thousands, continuing lines)."""
+    own = {'cfo': 35095054, 'cash_flow_investing': -147697836, 'cash_flow_financing': 103465359}
+    later = {'cfo': 34951000, 'cash_flow_investing': -147698000, 'cash_flow_financing': 103609000}
+    rows = [_cell(d, 'OWN', own[d], TOT[d]) for d in SEC3] + [_cell(d, 'LATER', 1, TOT[d], end='2016-12-31') for d in SEC3]
+    column = {**{CNT[d]: later[d] for d in SEC3}, CHG: -9138000}
+    faces = [_cf('LATER', [(CNT['cfo'], 19, 1), (CNT['cash_flow_investing'], 25, 1), (CNT['cash_flow_financing'], 39, 1), (CHG, 40, 1)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, '2014-12-31')[:3]
+    assert [r['accession'] for r in out] == ['LATER'] * 3 and [D(r['value']) for r in out] == [D(later[d]) for d in SEC3]
+
+
+def test_ftft_2024_in_window_all_three_move_when_the_discontinued_line_has_no_figure_and_the_column_ties():
+    """FTFT FY2024, FY2025 10-K 0001213900-26-030833 R7: investing discontinued is printed with no FY2024 figure."""
+    end = '2024-12-31'
+    rows = [_cell('cfo', 'OWN', -11142927, TOT['cfo'], end=end), _cell('cash_flow_investing', 'OWN', -3694379, TOT['cash_flow_investing'], end=end),
+            _cell('cash_flow_financing', 'OWN', 2507171, TOT['cash_flow_financing'], end=end)]
+    rows += [_cell(d, 'LATER', 1, TOT[d], end='2025-12-31') for d in SEC3]
+    change = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect'
+    fx = 'EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsIncludingDisposalGroupAndDiscontinuedOperations'
+    column = {CNT['cfo']: -20434271, DIS['cfo']: 8567715, CNT['cash_flow_investing']: -1720443, CNT['cash_flow_financing']: 2478258,
+              fx: -141708, change: -11250449}
+    lines = [CNT['cfo'], DIS['cfo'], CNT['cash_flow_investing'], DIS['cash_flow_investing'], CNT['cash_flow_financing'], DIS['cash_flow_financing'], fx, change]
+    faces = [_cf('LATER', [(t, i, 1) for i, t in enumerate(lines)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, end)[:3]
+    assert [r['accession'] for r in out] == ['LATER'] * 3
+    assert [D(r['value']) for r in out] == [D(-11866556), D(-1720443), D(2478258)]
+
+
+def test_sdev_no_section_moves_when_the_later_column_lacks_one():
+    """SDEV FY2024: the FY2025 10-K 0001437749-26-009090 restates operating cash flow but states no investing figure."""
+    end = '2024-12-31'
+    own = {'cfo': -5183000, 'cash_flow_investing': 1064000, 'cash_flow_financing': 1500000}
+    rows = [_cell(d, 'OWN', own[d], TOT[d], end=end) for d in SEC3] + [_cell(d, 'LATER', 1, TOT[d], end='2025-12-31') for d in SEC3]
+    column = {TOT['cfo']: -7497000, TOT['cash_flow_financing']: 1499000}
+    faces = [_cf('LATER', [(TOT['cfo'], 35, 1), (TOT['cash_flow_financing'], 49, 1)])]
+    out = _resolve_sections(rows, {'LATER': column}, faces, end)[:3]
+    assert [r['accession'] for r in out] == ['OWN'] * 3 and [D(r['value']) for r in out] == [D(own[d]) for d in SEC3]
+
+
+# DBRG FY2015, 10-K 0001679688-18-000008 R10
+_HELD = 'CashHeldByInvestmentEntities'
+DBRG = {TOT['cfo']: 373126000, TOT['cash_flow_investing']: -1458814000, TOT['cash_flow_financing']: 1060674000,
+        _HELD: 75412000, _FX: -6480000, CHG: 43918000}
+DBRG_FACE = {t: (10, i) for i, t in enumerate(DBRG)}
+
+
+def test_dbrg_a_line_between_the_sections_and_the_net_change_is_part_of_the_tie():
+    values = {t: D(v) for t, v in DBRG.items()}
+    assert cell_rules.cash_tie(values, DBRG_FACE) == D(43918000)
+    assert cell_rules.cash_tie(values, {t: p for t, p in DBRG_FACE.items() if t != _HELD}) is None
+
+
+def _derived(rows, columns, faces=()):
+    comp = {a: '~'.join(f'{t}|4|{v}|2015-12-31' for t, v in c.items()) for a, c in columns.items()}
+    return resolve_all.apply_derived_holds(rows, comp, list(faces))
+
+
+def _flags(rows):
+    return {f for r in rows for f in r['flags'].split(';') if f}
+
+
+def test_dbrg_net_change_in_cash_serves_the_printed_line():
+    rows = [_cell(d, 'LATER', DBRG[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
+    face = [_cf('LATER', [(t, i, 1) for i, t in enumerate(DBRG)])]
+    flags = _flags(_derived(rows, {'LATER': DBRG}, face))
+    assert 'printed_net_change=43918000|-25014000|R9.htm:5@LATER' in flags and not any(f.startswith('derived_hold:net_change') for f in flags)
+    source = derived_vintage.from_rows(rows)
+    end, start = date(2015, 12, 31), date(2015, 1, 1)
+    assert derived_vintage.net_change(end, start, D(-25014000), source, [], 'FY')[0] == D(43918000)
+    assert derived_vintage.net_change(end, start, D(1), source, [], 'FY') == (D(1), None)   # other inputs: not this column, and no FX line anywhere
+
+
+def test_inputs_no_one_column_prints_are_held_and_a_column_that_prints_both_is_not():
+    cfo, capex = TOT['cfo'], 'PaymentsToAcquirePropertyPlantAndEquipment'
+    mixed = lambda: [_cell('cfo', 'LATER', 121000000, cfo, end='2015-12-31'), _cell('capex', 'OWN', 40000000, capex, end='2015-12-31')]
+    rows = mixed()
+    flags = _flags(_derived(rows, {'LATER': {cfo: 121000000, capex: 45000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
+    assert 'derived_hold:fcf:mixed_vintage_inputs' in flags
+    source = derived_vintage.from_rows(rows)
+    for period in ('FY', 'Q4'):   # a held year holds its fourth quarter too
+        assert derived_vintage.apply('fcf', date(2015, 12, 31), D(81000000), None, source, period) == (None, 'not yet verified: mixed_vintage_inputs')
+    assert not _flags(_derived(mixed(), {'LATER': {cfo: 121000000, capex: 40000000}, 'OWN': {cfo: 103000000, capex: 40000000}}))
+
+
+def test_a_total_cfo_with_a_capex_line_without_its_discontinued_part_is_held():
+    """Doc 02 definition ruling 6: fcf is on one perimeter."""
+    cfo, capex = TOT['cfo'], 'PaymentsToAcquirePropertyPlantAndEquipment'
+    column = {cfo: 100, DIS['cfo']: 7, capex: 40}
+    rows = [_cell('cfo', 'A', 100, cfo, end='2015-12-31'), _cell('capex', 'A', 40, capex, end='2015-12-31')]
+    assert 'derived_hold:fcf:mixed_perimeter_inputs' in _flags(_derived(rows, {'A': column}))
+
+
+# ---- the net-change line and FX (Dhairya pre-review of 96f9b80d8) ----
+_EXCL = 'CashAndCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect'
+_SECTIONS = {TOT['cfo']: D(100), TOT['cash_flow_investing']: D(-30), TOT['cash_flow_financing']: D(-20)}
+
+
+def _face_of(*tags):
+    return {t: (6, i) for i, t in enumerate(tags)}
+
+
+@pytest.mark.parametrize('excl', [_EXCL, 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect'])
+def test_an_excluding_fx_subtotal_is_never_the_net_change(excl):
+    values = {**_SECTIONS, excl: D(50), _FX: D(-7), CHG: D(43)}
+    face = _face_of(*_SECTIONS, excl, _FX, CHG)
+    assert cell_rules.net_change_line(values, face) == (CHG, True)
+    assert cell_rules.cash_tie(values, face) == D(43) and cell_rules.printed_net_change(values, face) == D(43)
+    after = _face_of(*_SECTIONS, _FX, CHG, excl)   # the subtotal printed below the total is still not it
+    assert cell_rules.net_change_line(values, after) == (CHG, True)
+
+
+def test_a_generic_line_with_fx_printed_after_it_excludes_fx():
+    values = {**_SECTIONS, CHG: D(50), _FX: D(-7)}
+    face = _face_of(*_SECTIONS, CHG, _FX)
+    assert cell_rules.net_change_line(values, face) == (CHG, False)
+    assert cell_rules.printed_net_change(values, face) == D(43)
+    # the calc adds FX into the line: it includes FX wherever FX is printed
+    assert cell_rules.net_change_line(values, face, {(CHG, _FX)}) == (CHG, True)
+
+
+def test_printed_net_change_paths_of_one_column():
+    face = _face_of(*_SECTIONS, _EXCL, _FX)
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50), _FX: D(-7)}, face) == D(43)   # excluding + FX line
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50)}, _face_of(*_SECTIONS, _EXCL)) == D(50)   # no FX line: that is the change
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50)}, face) == D(50)   # the FX line has no figure in this column
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50), _FX + 'ContinuingOperations': D(-7), _FX + 'DiscontinuedOperations': D(-1)},
+                                         _face_of(*_SECTIONS, _EXCL, _FX + 'ContinuingOperations', _FX + 'DiscontinuedOperations')) == D(42)
+    own = 'EffectOfForeignCurrencyTranslationOnCash'   # the filer's own FX element: printed, not addable
+    assert cell_rules.printed_net_change({**_SECTIONS, _EXCL: D(50), own: D(-7)}, _face_of(*_SECTIONS, _EXCL, own)) is None
+
+
+def test_a_column_that_does_not_tie_still_serves_its_including_fx_line():
+    column = {TOT['cfo']: 100, TOT['cash_flow_investing']: -30, TOT['cash_flow_financing']: -20, CHG: 999}
+    rows = [_cell(d, 'LATER', column[TOT[d]], TOT[d], end='2015-12-31') for d in SEC3]
+    flags = _flags(_derived(rows, {'LATER': column}, [_cf('LATER', [(t, i, 1) for i, t in enumerate(column)])]))
+    assert 'printed_net_change=999|50|R9.htm:3@LATER' in flags
+
+
+def _fact(tag, start, end, value, filing=1, ok=True, face=True, annual=True):
+    return (tag, date(*start), date(*end), D(value), filing, ok, face, annual, filing)   # filed in the order of the number
+
+
+def test_net_change_from_the_printed_facts_for_quarters_and_uncovered_years():
+    end, start = date(2015, 12, 31), date(2015, 10, 1)
+    none = derived_vintage.Source()
+    fy, nine = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 43), _fact(CHG, (2015, 1, 1), (2015, 9, 30), 30)
+    assert derived_vintage.net_change(end, start, D(20), none, [fy, nine], 'Q4') == (D(13), None)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [fy], 'FY') == (D(43), None)
+    excl = _fact(_EXCL, (2015, 1, 1), (2015, 12, 31), 50)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50), none, [excl, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7)], 'FY') == (D(43), None)
+    generic, fx = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 50000000), _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7000000)
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(50000000), none, [generic, fx], 'FY') == (D(43000000), None)   # generic element on the subtotal before FX
+    assert derived_vintage.net_change(end, date(2015, 1, 1), D(57000000), none, [generic, fx], 'FY') == (D(50000000), None)
+    y = date(2015, 1, 1)
+    other = _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7, filing=2)
+    for facts in ([excl], [excl, other], []):   # no FX line in that column: no badge
+        assert derived_vintage.net_change(end, y, D(50), none, facts, 'FY') == (D(50), None)
+    unused = _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7, ok=False)   # printed in the column, never a value
+    assert derived_vintage.net_change(end, y, D(50), none, [excl, unused], 'FY') == (D(50), 'perimeter:excludes FX effect')
+    assert derived_vintage.net_change(end, y, D(50), none, [unused], 'FY') == (D(50), 'perimeter:excludes FX effect')
+    for bad in (_fact(CHG, (2015, 1, 1), (2015, 12, 31), 43, ok=False), _fact('CashPeriodIncreaseDecrease', (2015, 1, 1), (2015, 12, 31), 43, ok=False)):
+        assert derived_vintage.net_change(end, y, D(50), none, [bad], 'FY') == (None, 'printed_line_not_authoritative')   # a printed line that cannot be used
+    assert derived_vintage.net_change(end, y, D(50), none, [_fact('CashPeriodIncreaseDecrease', (2015, 1, 1), (2015, 12, 31), 43)], 'FY') == (D(43), None)
+    sub = _fact(CHG, (2015, 1, 1), (2015, 12, 31), 50000000)   # generic subtotal before FX, the FX figure unusable: held
+    assert derived_vintage.net_change(end, y, D(50000000), none, [sub, _fact(_FX, (2015, 1, 1), (2015, 12, 31), -7000000, ok=False)], 'FY') == (None, 'printed_fx_not_authoritative')
+
+
+# ---- the four badged cells the verifier found wrong, and ROG FY2021 ----
+_EXCL_R = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect'
+_INCL_R = _EXCL_R.replace('Excluding', 'Including')
+_FX_R = 'EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents'
+
+
+@pytest.mark.parametrize('cfo,cfi,cff,change,start,end', [
+    (-8269993, -147243, 3652425, -4764811, date(2023, 5, 1), date(2024, 4, 30)),      # ALZN 0001214659-24-013191
+    (-16299223, -13349261, 18238776, -11409708, date(2022, 1, 1), date(2022, 12, 31)),   # CYN 0001213900-23-020719
+    (68402000, 11084000, -124283000, -44797000, date(2018, 1, 1), date(2018, 12, 31)),   # ASPS 0001462418-19-000009
+    (21373000, -41831000, 19297000, -1161000, date(2025, 1, 1), date(2025, 12, 31)),     # PEBK 0001654954-26-002154
+], ids=['ALZN', 'CYN', 'ASPS', 'PEBK'])
+def test_an_excluding_fx_line_with_no_fx_line_is_the_net_change_without_a_badge(cfo, cfi, cff, change, start, end):
+    values = dict(zip([TOT[d] for d in SEC3], map(D, (cfo, cfi, cff))))
+    values[_EXCL_R] = D(change)
+    assert cell_rules.printed_net_change(values, _face_of(*values)) == D(change)
+    facts = [(_EXCL_R, start, end, D(change), 1, True, True, True, 1), (_EXCL_R, start, end, D(change), 2, False, True, True, 2)]
+    summed = D(cfo + cfi + cff)
+    assert derived_vintage.net_change(end, start, summed, derived_vintage.Source(), facts, 'FY') == (D(change), None)
+
+
+_ROG = {TOT['cfo']: 124363000, TOT['cash_flow_investing']: -238615000, TOT['cash_flow_financing']: 159057000,
+        _FX_R: -4294000, _INCL_R: 40511000}
+_ROG_M = {TOT['cfo']: 124400000, TOT['cash_flow_investing']: -238600000, TOT['cash_flow_financing']: 159000000,
+          _FX_R: -4300000, _INCL_R: 40500000}   # the FY2023 10-K prints in millions
+_OWN, _MID, _LATE = '0000084748-22-000019', '0000084748-23-000019', '0000084748-24-000018'
+_ROG_END = date(2021, 12, 31)
+
+
+def _rog(later, face_tags=None, late_p='2023-12-31', late_column=None):
+    """The FY2021 cells served from the own 10-K, then the latest print's derived holds. later: the FY2023 10-K's column."""
+    faces = [_cf(a, [(t, n, v if a == _OWN else 1) for n, (t, v) in zip((25, 33, 38, 40, 41), _ROG.items())], p=p, fd=fd)
+             for a, p, fd in ((_OWN, '2021-12-31', '2022-02-22'), (_MID, '2022-12-31', '2023-03-01'))]
+    faces.append(_cf(_LATE, [(t, n, 1) for n, (t, v) in zip((22, 30, 35, 38, 39), _ROG.items()) if t in (face_tags or _ROG)],
+                     p=late_p, fd='2024-02-27'))
+    comp = {a: '~'.join(f'{t}|4|{v}|2021-12-31' for t, v in c.items()) for a, c in ((_MID, _ROG), (_LATE, later))}
+    rows = [_cell(d, _OWN, _ROG[TOT[d]], TOT[d], end='2021-12-31') for d in SEC3]
+    return _flags(resolve_all.apply_derived_holds(rows, comp, faces)), derived_vintage.from_rows(rows)
+
+
+def _rog_facts(*values):
+    return [(_INCL_R, date(2021, 1, 1), _ROG_END, D(v), n, False, True, True, n) for n, v in enumerate(values)]
+
+
+def test_rog_fy2021_serves_the_latest_finest_face_print_and_cites_its_fsn_line():
+    """A later eligible rounded reprint (40.5M) never replaces 40,511K (ruling 15); the latest filing printing 40,511K is
+    cited. core.fact holds no authoritative copy; canonical sections are the rounded ones (sum 44.8M)."""
+    flags, source = _rog(_ROG_M)
+    cite = f'R9.htm:41@{_MID}'
+    assert f'printed_net_change=40511000|44805000|{cite}' in flags
+    facts = _rog_facts(40511000, 40511000, 40500000)
+    y = date(2021, 1, 1)
+    got = derived_vintage.net_change(_ROG_END, y, D(44800000), source, facts, 'FY')
+    assert got == (D(40511000), derived_vintage.CITED_BADGE + cite)
+    for empty in (derived_vintage.Source(), source):
+        sums = D(44800000) if empty.printed == {} else D(45300000)   # no resolver row, or other sections: not this column
+        assert derived_vintage.net_change(_ROG_END, y, sums, empty, facts, 'FY') == (None, 'printed_line_not_authoritative')
+
+
+def test_a_later_eligible_face_print_of_another_figure_holds_the_cell():
+    flags, source = _rog({**_ROG_M, _INCL_R: 44800000})
+    assert 'printed_net_change_hold=printed_line_superseded' in flags and not any(f.startswith('printed_net_change=') for f in flags)
+    assert derived_vintage.net_change(_ROG_END, date(2021, 1, 1), D(44800000), source, [], 'FY') == (None, 'printed_line_superseded')
+    # X230: a figure ending in a zero on a statement printed as finely as ours is a restatement, not a rounded copy
+    flags, _ = _rog({**_ROG, _INCL_R: 40510000})
+    assert 'printed_net_change_hold=printed_line_superseded' in flags
+
+
+@pytest.mark.parametrize('kw', [dict(late_p='2024-12-31'),                             # out of the window
+                                dict(face_tags=[t for t in _ROG if t != _INCL_R])],     # a note print only
+                         ids=['out-of-window', 'note-only'])
+def test_a_print_outside_the_window_or_in_a_note_never_counts(kw):
+    flags, _ = _rog({**_ROG_M, _INCL_R: 44800000}, **kw)
+    assert f'printed_net_change=40511000|44805000|R9.htm:41@{_MID}' in flags
+
+
+def test_with_no_eligible_face_print_nothing_is_cited_and_the_cell_is_held():
+    """The net change stands only in a note of the own filing: no face line to cite."""
+    column = {t: v for t, v in _ROG.items() if t != _INCL_R}
+    rows = [_cell(d, _OWN, _ROG[TOT[d]], TOT[d], end='2021-12-31') for d in SEC3]
+    comp = {_OWN: f'{_INCL_R}|4|40511000|2021-12-31'}
+    flags = _flags(resolve_all.apply_derived_holds(rows, comp, [_cf(_OWN, [(t, n, v) for n, (t, v) in enumerate(column.items())], p='2021-12-31')]))
+    assert not any(f.startswith('printed_net_change') for f in flags)
+    got = derived_vintage.net_change(_ROG_END, date(2021, 1, 1), D(44800000), derived_vintage.from_rows(rows), _rog_facts(40511000), 'FY')
+    assert got == (None, 'printed_line_not_authoritative')
+
+
+def test_the_in_window_print_two_years_after_counts():
+    flags, _ = _rog({**_ROG_M, _INCL_R: 44800000}, late_p='2023-12-31')
+    assert 'printed_net_change_hold=printed_line_superseded' in flags
+
+
+# ---- fail closed, the loader, the fourth quarter ----
+def test_without_resolver_files_every_source_cell_is_held(monkeypatch):
+    monkeypatch.setattr(derived_vintage, '_source_path', lambda: None)
+    source = derived_vintage.load('1')
+    assert source.missing
+    for metric in derived_vintage.METRIC_INPUTS:
+        assert derived_vintage.apply(metric, date(2015, 12, 31), D(1), None, source) == (None, 'not yet verified: resolver_files_missing')
+    assert derived_vintage.apply('gross_margin', date(2015, 12, 31), D(1), None, source) == (D(1), None)
+
+
+def test_load_reads_the_flags_of_one_company_from_the_resolver_files(monkeypatch, tmp_path):
+    (tmp_path / 'X.csv').write_text('cik,ticker,data_point,period_end,flags\n'
+                                    '7,X,cfo,2015-12-31,core;derived_hold:fcf:mixed_vintage_inputs;restated_year=100\n'
+                                    '7,X,capex,2016-12-31,restated_year=\n'
+                                    '8,Y,cfo,2015-12-31,derived_hold:fcf:mixed_perimeter_inputs\n')
+    monkeypatch.setattr(derived_vintage, '_source_path', lambda: tmp_path)
+    source = derived_vintage.load('0000000007')
+    assert source.holds == {('fcf', date(2015, 12, 31)): 'mixed_vintage_inputs'} and not source.missing
+    assert source.restated == {('cfo', date(2015, 12, 31)): D(100), ('capex', date(2016, 12, 31)): None}
+
+
+def test_the_resolver_marks_a_year_that_is_not_the_own_print():
+    own_rows = [_cell('cfo', 'OWN', 100000000, TOT['cfo']), _cell('capex', 'OWN', 40000000, 'P'),
+                _cell('revenue', 'LATER', 7, 'R', column='comparative')]
+    own = resolve_all.own_prints(own_rows)
+    own_rows[0].update(value=D(121000000), column='comparative')
+    out = resolve_all.mark_restated_years(own_rows, own)
+    assert [r['flags'] for r in out] == ['restated_year=100000000', '', 'restated_year=']
+
+
+MIL = 1000000
+_PERIODS = {1: (date(2015, 1, 1), date(2015, 12, 31), 'duration'), 2: (date(2015, 10, 1), date(2015, 12, 31), 'duration'),
+            3: (date(2015, 1, 1), date(2015, 3, 31), 'duration')}
+_CONCEPTS = {10: ('cfo_resolved', 'cash_flow'), 11: ('revenue_resolved', 'income_statement')}
+
+
+def _q4(fy_value, source, subtracted=frozenset()):
+    cell = lambda cid, pid, v, ids: dict(canonical_concept_id=cid, period_id=pid, value=D(v), source_fact_ids=ids)
+    cells = [cell(10, 1, fy_value * MIL, [1]), cell(10, 2, 30 * MIL, [2]), cell(10, 3, 9 * MIL, [3]), cell(11, 1, 500 * MIL, [4]), cell(11, 2, 90 * MIL, [5])]
+    stats = {'held': [], 'blanks': []}
+    n = derived_vintage.apply_q4_holds(cells, stats, source, _PERIODS, _CONCEPTS, set(subtracted))
+    return n, [(c['canonical_concept_id'], c['period_id']) for c in cells], stats
+
+
+def test_a_fourth_quarter_cut_from_a_restated_year_is_held_with_a_reason():
+    end = date(2015, 12, 31)
+    source = derived_vintage.Source(restated={('cfo', end): D(100) * MIL, ('revenue', end): D(400) * MIL})
+    n, kept, stats = _q4(121, source)
+    assert n == 1 and (10, 2) not in kept and (10, 3) in kept and (11, 2) in kept   # a printed revenue quarter is no subtraction
+    assert stats['held'] == [dict(canonical_concept_id=10, period_id=2, reason='mixed_vintage_inputs')]
+    assert stats['blanks'][0]['reason'].startswith('not yet verified') and stats['blanks'][0]['reason_code'] == 'mixed_vintage_inputs'
+    assert _q4(121, source, subtracted={5})[0] == 2
+    assert _q4(100, source)[0] == 0   # the served year is the own print: one vintage
+    assert _q4(121, derived_vintage.Source(missing=True))[0] == 1
+
+
+def test_a_q4_metric_of_a_restated_year_is_held_unless_the_served_year_is_the_own_print():
+    end = date(2015, 12, 31)
+    source = derived_vintage.Source(restated={('cfo', end): D(100) * MIL})
+    held = derived_vintage.apply('fcf', end, D(1), None, source, 'Q4', {'cfo': D(121) * MIL})
+    assert held == (None, 'not yet verified: mixed_vintage_inputs')
+    assert derived_vintage.apply('fcf', end, D(1), None, source, 'Q4', {'cfo': D(100) * MIL}) == (D(1), None)
+    assert derived_vintage.apply('fcf', end, D(1), None, source, 'FY', {'cfo': D(121) * MIL}) == (D(1), None)
+
+
+def test_htz_q4_2016_investing_is_never_the_figure_cut_from_the_recast_year():
+    """HTZ: own 10-K 0001657853-17-000010 prints 2016 investing (2,073)M in all; the FY2018 10-K 0001657853-19-000005 recasts
+    the served year to (2,048)M; nine months (2,139)M (10-Q 0001657853-16-000057). Recast year less 9M = 91M: held."""
+    end, cfi = date(2016, 12, 31), 'cash_flow_investing'
+    year = [_cell(cfi, 'OWN', -2073000000, TOT[cfi], end='2016-12-31')]
+    own = resolve_all.own_prints(year)
+    year[0].update(value=D(-2048000000), column='comparative')
+    source = derived_vintage.from_rows(resolve_all.mark_restated_years(year, own))
+    cells = [dict(canonical_concept_id=12, period_id=1, value=D(-2048000000), source_fact_ids=[1]),
+             dict(canonical_concept_id=12, period_id=2, value=D(91000000), source_fact_ids=[2])]
+    stats = {'held': [], 'blanks': []}
+    periods = {1: (date(2016, 1, 1), end, 'duration'), 2: (date(2016, 10, 1), end, 'duration')}
+    assert derived_vintage.apply_q4_holds(cells, stats, source, periods, {12: (cfi + '_resolved', 'cash_flow')}, set()) == 1
+    assert D(91000000) not in [c['value'] for c in cells] and stats['held'][0]['reason'] == 'mixed_vintage_inputs'
+
+
+def test_btct_an_fx_fact_that_is_not_on_the_cash_flow_statement_is_never_added():
+    """BTCT FY2023 (10-K 0001213900-24-032825 R7): no FX line; 'net decrease (5)' in thousands, cash 48 to 43. The XBRL
+    also carries an FX fact of (2,537)K that no statement line presents."""
+    y, end = date(2023, 1, 1), date(2023, 12, 31)
+    values = {TOT['cfo']: D(3808000), TOT['cash_flow_investing']: D(-4620000), TOT['cash_flow_financing']: D(807000), _EXCL_R: D(-5000)}
+    assert cell_rules.printed_net_change({**values, _FX_R: D(-2537000)}, _face_of(*values)) == D(-5000)
+    facts = [(_EXCL_R, y, end, D(-5000), 1, True, True, True, 1), (_FX_R, y, end, D(-2537000), 1, True, False, True, 1)]
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), facts, 'FY') == (D(-5000), None)
+    printed = [facts[0], (_FX_R, y, end, D(-2537000), 1, True, True, True, 1)]   # an FX line that is printed is added
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), printed, 'FY') == (D(-2542000), None)
+    unloaded = [facts[0], (_FX_R, y, end, D(-2537000), 1, True, None, True, 1)]   # the face is not loaded: neither figure
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), unloaded, 'FY') == (None, 'printed_fx_unverified')
+    note = [(_INCL_R, y, end, D(-2542000), 1, True, False, True, 1), facts[0]]   # a note print is no printed line either
+    assert derived_vintage.net_change(end, y, D(-5000), derived_vintage.Source(), note, 'FY') == (D(-5000), None)
+
+
+def test_cycn_a_full_year_value_from_a_10q_is_never_the_year():
+    """CYCN FY2018: the Q3 2019 10-Q 0001104659-19-062590 tags the nine months of 2019 with the 2018 year (124,760,000);
+    the FY2019 10-K prints 2018 sections that add to 0, cash 0 at both ends."""
+    y, end = date(2018, 1, 1), date(2018, 12, 31)
+    q = (_INCL_R, y, end, D(124760000), 1, True, True, False, 1)
+    assert derived_vintage.net_change(end, y, D(0), derived_vintage.Source(), [q], 'FY') == (D(0), None)
+    agreeing = (_INCL_R, y, end, D(124760000), 2, False, True, True, 2)   # an annual filing states it too
+    assert derived_vintage.net_change(end, y, D(0), derived_vintage.Source(), [q, agreeing], 'FY') == (D(124760000), None)
+    nine = (_INCL_R, y, date(2018, 9, 30), D(30), 3, True, True, False, 3)   # a 10-Q's own nine months still cuts the fourth quarter
+    year = (_INCL_R, y, end, D(43), 2, True, True, True, 2)
+    assert derived_vintage.net_change(end, date(2018, 10, 1), D(20), derived_vintage.Source(), [nine, year], 'Q4') == (D(13), None)
+
+
+# ---- decision 12: the latest print wins the line choice (verifier, ASU 2016-18 recasts) ----
+@pytest.mark.parametrize('own,recast,y,end,sections', [
+    (-127319000, -122317000, date(2016, 1, 1), date(2016, 12, 31), -122317000),   # ANIP 0001144204-17-012507 / -18-011197
+    (-22401000, -21112000, date(2016, 1, 1), date(2016, 12, 31), -21112000),      # ALGT 0001362468-17-000006 / -19-000010
+    (-68907000, -60041000, date(2016, 10, 1), date(2017, 9, 30), -60041000),      # UTI 0001261654-17-000046 / -19-000060
+    (357535, 5365000, date(2016, 1, 1), date(2016, 12, 31), 5365000),             # PRTH 0001615774-17-001024 / 0001628280-19-003666
+], ids=['ANIP', 'ALGT', 'UTI', 'PRTH'])
+def test_the_latest_restricted_cash_recast_is_served_though_its_element_says_excluding_fx(own, recast, y, end, sections):
+    old, new = (CHG, y, end, D(own), 1, True, True, True, 1), (_EXCL_R, y, end, D(recast), 2, True, True, True, 2)
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(sections), none, [old, new], 'FY') == (D(recast), None)
+    unbacked = new[:5] + (False,) + new[6:]   # the latest print has no authoritative copy: held, never the older figure
+    assert derived_vintage.net_change(end, y, D(sections), none, [old, unbacked], 'FY') == (None, 'printed_line_not_authoritative')
+
+
+def test_sj_a_later_print_in_another_currency_holds_and_is_never_served_as_usd():
+    """SJ FY2019: the later 20-F 0001213900-21-024136 prints 72,057K CNY; the 10-K's (41,327) USD is superseded."""
+    y, end = date(2019, 1, 1), date(2019, 12, 31)
+    usd = (CHG, y, end, D(-41327), 1, True, True, True, 1)
+    cny = (_INCL_R, y, end, None, 2, False, True, True, 2)
+    got = derived_vintage.net_change(end, y, D(-41327), derived_vintage.Source(), [usd, cny], 'FY')
+    assert got == (None, 'printed_currency_mismatch')
+
+
+def test_plag_the_fx_amount_is_authoritative_when_any_filing_holds_an_authoritative_copy():
+    """PLAG FY2016: the later 10-K 0001062993-18-001699 R6 prints (17,836,545) then FX 1,120,365; the original 10-K
+    0001062993-17-004593 R5 prints the same two figures and holds the authoritative copy of the FX amount."""
+    y, end, sections, served = date(2016, 1, 1), date(2016, 12, 31), D(-17836545), D(-16716180)   # sections: before FX
+    line = lambda n: (CHG, y, end, D(-17836545), n, True, True, True, n)
+    fx = lambda n, ok: (_FX, y, end, D(1120365), n, ok, True, True, n)
+    none = derived_vintage.Source()
+    facts = [line(1), fx(1, True), line(2), fx(2, False)]
+    assert derived_vintage.net_change(end, y, sections, none, facts, 'FY') == (served, None)
+    no_copy = [line(1), fx(1, False), line(2), fx(2, False)]
+    assert derived_vintage.net_change(end, y, sections, none, no_copy, 'FY') == (None, 'printed_fx_not_authoritative')
+    other = [line(1), (_FX, y, end, D(999), 1, True, True, True, 1), line(2), fx(2, False)]   # another amount is no copy
+    assert derived_vintage.net_change(end, y, sections, none, other, 'FY') == (None, 'printed_fx_not_authoritative')
+
+
+# ---- an excluding-FX element on a line that already holds FX (POST FY2017) ----
+_BAL = 'CashAndCashEquivalentsAtCarryingValue'
+
+
+def test_post_an_excluding_fx_line_that_equals_the_cash_roll_is_the_whole_change():
+    """POST FY2017, 10-K 0001530950-19-000262 R6: sections 386.7, -2,095.0, 2,053.1, FX 33.3, then the change 378.1 tagged
+    "ExcludingExchangeRateEffect"; cash 1,152.0 to 1,530.1. FX is inside 378.1."""
+    y, end, m = date(2016, 10, 1), date(2017, 9, 30), 1000000
+    cfo, cfi, cff = D(386700000), D(-2095000000), D(2053100000)
+    line, fx = D(378100000), D(33300000)
+    values = dict(zip([TOT[d] for d in SEC3], (cfo, cfi, cff)))
+    values[_EXCL_R], values[_FX_R] = line, fx
+    assert cell_rules.printed_net_change(values, _face_of(*values)) == line
+    fact = lambda tag, s, e, v: (tag, s, e, v, 1, True, True, True, 1)
+    opening, closing = date(2016, 9, 30), end
+    balances = [fact(_BAL, opening, opening, D(1152000000)), fact(_BAL, closing, closing, D(1530100000))]
+    flows = [fact(_EXCL_R, y, end, line), fact(_FX_R, y, end, fx)]
+    sections = [fact(TOT[d], y, end, v) for d, v in zip(SEC3, (cfo, cfi, cff))]
+    none, summed = derived_vintage.Source(), cfo + cfi + cff
+    for facts in (flows + balances, flows + sections, flows + sections + balances, flows):   # flows: the served sections
+        assert derived_vintage.net_change(end, y, summed, none, facts, 'FY') == (line, None)
+    # the cash roll alone decides when the sections leave a line out
+    assert derived_vintage.net_change(end, y, D(300 * m), none, flows + balances, 'FY') == (line, None)
+    # the line before FX is still added: by the cash roll, and by the sections
+    before = D(344800000)
+    plain = [fact(_EXCL_R, y, end, before), fact(_FX_R, y, end, fx)]
+    for facts, total in ((plain + balances, summed), (plain + sections, summed), (plain, summed)):
+        assert derived_vintage.net_change(end, y, total, none, facts, 'FY') == (line, None)
+    # a line that ties neither with nor without FX is held
+    odd = [fact(_EXCL_R, y, end, D(500 * m)), fact(_FX_R, y, end, fx)]
+    assert derived_vintage.net_change(end, y, summed, none, odd + balances + sections, 'FY') == (None, 'net_change_does_not_tie_cash_roll')
+    assert cell_rules.printed_net_change({**values, _EXCL_R: D(500 * m)}, _face_of(*values)) is None
+
+
+# ---- the gate: a figure is served only when it equals ending less beginning cash (verify-3) ----
+_FXC = 'EffectOfExchangeRateOnCash'   # an FX element outside FX_TAGS
+_UNTIED = (None, 'net_change_does_not_tie_cash_roll')
+
+
+def _gate(lines, begin, end_cash, summed, start=date(2016, 1, 1), end=date(2016, 12, 31), older=()):
+    """lines: (tag, value) of the latest column (filing 2); older: (tag, value) of filing 1, with balances ob/oe."""
+    opening = date.fromordinal(start.toordinal() - 1)
+    facts = []
+    for f, column, ob, oe in [(2, lines, begin, end_cash), *[(1, *o) for o in older]]:
+        facts += [(t, start, end, D(v), f, True, True, True, f) for t, v in column]
+        facts += [(_BAL, opening, opening, D(ob), f, True, True, True, f), (_BAL, end, end, D(oe), f, True, True, True, f)]
+    return derived_vintage.net_change(end, start, D(summed), derived_vintage.Source(), facts, 'FY')
+
+
+def test_vate_an_older_figure_that_does_not_round_to_the_latest_print_never_replaces_it():
+    """VATE FY2017: latest 10-K 0001006837-19-000018 R7 (17.0)M, cash 115.9 to 98.9; the 0001006837-18-000023 figure
+    (17,486)K is cash only and ties its own column."""
+    older = [([(CHG, -17486000)], 115371000, 97885000)]
+    assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=older) == (D(-17000000), None)
+    fine = [([(CHG, -17032000)], 115917000, 98885000)]   # a finer print of the same figure does replace it
+    assert _gate([(_INCL_R, -17000000)], 115900000, 98900000, -17000000, older=fine) == (D(-17032000), None)
+
+
+def test_mpt_an_fx_element_outside_the_usual_names_is_added_when_the_cash_roll_says_so():
+    """MPT FY2015, 0001193125-18-067584 R8: 62,065 before FX (11,065); cash 144,541 to 195,541."""
+    assert _gate([(CHG, 62065000), (_FXC, -11065000)], 144541000, 195541000, 62065000) == (D(51000000), None)
+
+
+def test_sobr_a_zero_on_the_including_element_never_beats_the_printed_line():
+    """SOBR FY2025, 0001477932-26-002117 R6: (3,624,672), cash 8,384,042 to 4,759,370; a 0 fact on the including element."""
+    got = _gate([(_INCL_R, 0), (_EXCL_R, -3624672)], 8384042, 4759370, -3624672)
+    assert got == (D(-3624672), None)
+
+
+@pytest.mark.parametrize('lines,begin,end_cash,summed,want', [
+    # FMBM FY2022: the FX element holds year-end cash, no FX row; the sections add to the line too
+    ([(_EXCL_R, -53168000), (_FX_R, 34953000), *zip([TOT[d] for d in SEC3], (17571000, -125566000, 54827000))], 88121000, 34953000, -53168000, -53168000),
+    # CEIN FY2024: FX printed inside the operating block, so line, sections and roll are one figure
+    ([(_EXCL_R, -791412), (_FX_R, 113898), *zip([TOT[d] for d in SEC3], (-1468439, 0, 677027))], 906060, 114648, -791412, -791412),
+    # POST FY2017: FX already inside the "excluding" figure
+    ([(_EXCL_R, 378100000), (_FX_R, 33300000)], 1152000000, 1530100000, 344800000, 378100000),
+], ids=['FMBM', 'CEIN', 'POST'])
+def test_the_line_that_equals_the_cash_roll_serves(lines, begin, end_cash, summed, want):
+    assert _gate(lines, begin, end_cash, summed) == (D(want), None)
+
+
+def test_brt_a_tying_line_without_an_authoritative_copy_serves_when_the_authoritative_sections_add_to_it():
+    """BRT FY2022: the 10-K 0000014846-24-000019 R9 prints (13,747), only the older (17,768) has an authoritative copy;
+    the authoritative sections 15,450, (15,775), (13,422) add to (13,747); cash 41,468 to 27,721."""
+    y, end = date(2022, 1, 1), date(2022, 12, 31)
+    opening = date(2021, 12, 31)
+    facts = [(CHG, y, end, D(-17768000), 1, True, True, True, 1), (CHG, y, end, D(-13747000), 2, False, True, True, 2),
+             (_BAL, opening, opening, D(41468000), 2, False, True, True, 2), (_BAL, end, end, D(27721000), 2, False, True, True, 2)]
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(-13747000), none, facts, 'FY') == (D(-13747000), None)
+    assert derived_vintage.net_change(end, y, D(-13000000), none, facts, 'FY') == (None, 'printed_line_not_authoritative')
+    # a face line the resolver cites serves the tying figure the same way
+    source = derived_vintage.Source(printed={end: (D(-13747000), D(-13000000), 'R9.htm:30@a')})
+    assert derived_vintage.net_change(end, y, D(-13000000), source, facts, 'FY') == (D(-13747000), derived_vintage.CITED_BADGE + 'R9.htm:30@a')
+
+
+def test_a_figure_that_ties_no_reading_is_held_and_without_balances_the_old_rules_apply():
+    assert _gate([(CHG, 500000000), (_FX_R, 33300000)], 1152000000, 1530100000, 500000000) == _UNTIED
+    # no printed line: the sum of the sections passes the same gate
+    y, end = date(2016, 1, 1), date(2016, 12, 31)
+    balances = [(_BAL, date(2015, 12, 31), date(2015, 12, 31), D(100), 1, True, True, True, 1), (_BAL, end, end, D(150000), 1, True, True, True, 1)]
+    balances.append((TOT['cfo'], y, end, D(1), 1, True, True, True, 1))   # the filing states the year's column
+    none = derived_vintage.Source()
+    assert derived_vintage.net_change(end, y, D(149900), none, balances, 'FY') == (D(149900), None)
+    assert derived_vintage.net_change(end, y, D(70000), none, balances, 'FY') == _UNTIED
+    assert derived_vintage.net_change(end, y, D(70000), none, balances[-1:], 'FY') == (D(70000), None)
+    # the resolver's face line does not pass either
+    source = derived_vintage.Source(printed={end: (D(70000), D(70000), 'R4.htm:9@x')})
+    assert derived_vintage.net_change(end, y, D(70000), source, balances, 'FY') == _UNTIED
+
+
+def test_a_cited_face_line_of_another_currency_is_never_served():
+    """SJ, SSM: the latest column states the year only in CNY or EUR (no value here); the resolver's face line is that
+    figure and its row would carry no source fact for the writer's currency guard."""
+    y, end = date(2022, 1, 1), date(2022, 12, 31)
+    facts = [(CHG, y, end, None, 1, False, True, True, 1)]
+    source = derived_vintage.Source(printed={end: (D(-65655000), D(-9740000), 'R7.htm:9@x')})
+    assert derived_vintage.net_change(end, y, D(-9740000), source, facts, 'FY') == (None, 'printed_currency_mismatch')
+
+
+def test_without_a_line_only_a_filing_that_states_the_years_column_is_the_cash_roll():
+    """NABL FY2025: a later 10-Q states both year-end balances and no column of the year; the 10-K's FX is added."""
+    y, end = date(2025, 1, 1), date(2025, 12, 31)
+    opening = date(2024, 12, 31)
+    balances = lambda f, a, b: [(_BAL, opening, opening, D(a), f, True, True, True, f), (_BAL, end, end, D(b), f, True, True, True, f)]
+    facts = [(_FX, y, end, D(3022000), 1, True, True, True, 1), *balances(1, 85196000, 111837000), *balances(2, 85196000, 111837000)]
+    got = derived_vintage.net_change(end, y, D(23619000), derived_vintage.Source(), facts, 'FY')
+    assert got == (D(26641000), None)
+
+
+def test_the_balance_sheet_cash_decides_when_the_face_balances_tie_no_reading():
+    """ONAR FY2024: the statement's restricted-cash balances are not the total the line ties; the balance sheet's are."""
+    y, end = date(2024, 1, 1), date(2024, 12, 31)
+    opening = date(2023, 12, 31)
+    restricted = 'CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents'
+    bal = lambda t, d, v, face: (t, d, d, D(v), 1, True, face, True, 1)
+    facts = [(CHG, y, end, D(338184), 1, True, True, True, 1),
+             bal(restricted, opening, 1015, True), bal(restricted, end, 33609, True),
+             bal(_BAL, opening, 1015, False), bal(_BAL, end, 339199, False)]
+    assert derived_vintage.net_change(end, y, D(338184), derived_vintage.Source(), facts, 'FY') == (D(338184), None)

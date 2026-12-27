@@ -75,3 +75,28 @@ Conditions:
 3. On X265: the 4 "—" printed in the 10-K but empty on the R page, and structured notes payable counted as debt, as said.
 
 Verdict: PASS. Merge first.
+
+## X265 debt placement: head b1fba1206 (approver, 2026-12-27): PASS, with one hold condition
+
+work/de/x265-debt-placement, stacked on the zero hotfix. CI 52019850748 green, mypy clean, merges cleanly.
+
+Evidence:
+- verify-3 (832a5ba6d): 0 served-wrong.
+  - The zero stratum was 8 of 8 RIGHT (face dash, no members, liabilities tie, debt note confirms none).
+  - Fixes RIGHT: Ford, BK, Omega, Cytokinetics, Textron (DERIVED), Synchrony FY2013-15. 4 of 4 random changes right.
+  - Diff vs main: 101 cells (41 blank→0, 49 blank→value, 11 changed, 0 →blank).
+- verify-4 (b1fba1206):
+  - NBHC FY2020 = 0 is DERIVED "excludes repurchase agreements", under the standing repo ruling (total_debt.py REPO, Dhairya 2026-11-14 d). RIGHT: liabilities enumerated and tied (5,676,232 + 22,897 + 140,130 = 5,839,259); Note 13 says no FHLB borrowings.
+  - CIK 1848275 structured notes 6,139,179 are held as `structured_note_unclassified`. RIGHT.
+- Approver run of the debt placement, primary facts, face dash, royalty and completeness-gate tests: 90 passed.
+
+Condition: CIK 1848275 "Payable to customers – a related party" (880,336 ×2; 646,325) is a KNOWN-WRONG served value, the same as main. A displayed cell must be correct or carry a visible reason, so hold it now (one cell.hold, reason not_debt_pending_x270) rather than leave it served until X270. Likewise hold MannKind FY2022 if its served value is known wrong. The Dominion and Ameriprise missed totals (blank, not wrong) wait for X270.
+
+Verdict: PASS for merge once the hold is in. The hold is safe side and needs no re-review beyond the diff.
+
+### X265 head 523889fe3: hold condition MET, PASS (approver, 2026-12-27)
+
+Diff vs b1fba1206, read by the approver: 3 files, +39 -1.
+- Two cell.hold rows with reason `not_debt_pending_x270`: CIK 1848275 total_debt 2025-03-31 and 2026-03-31 (a customer payable, not debt; doc 02 l.235), and MannKind total_debt FY2022 (short of the 39,264K Midcap facility).
+- The hold-reason regex now allows digits.
+- A mutation-checked test asserts the holds. CI green.
