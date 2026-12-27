@@ -1982,6 +1982,18 @@ def net_change(
     """(value, badge) of a net_change_in_cash cell, under X274: whatever is served ties the cash the filings state
     (ties), or is held with its code."""
     facts = _without_cash_tagged_as_fx(facts)
+    plain = facts
+    if any(r[0] == STATEMENT_CASH for r in facts):
+        # the statement's own cash lines only rescue: a figure the known elements tie is served as before
+        plain = [r for r in facts if r[0] != STATEMENT_CASH]
+        if isinstance(facts, CashFacts):
+            plain = CashFacts(plain)
+            plain.fx_below, plain.captions = facts.fx_below, facts.captions
+            plain.face_fx = facts.face_fx
+    got, badge = _decided(end, start, summed, source, plain, fiscal_period, margins)
+    value, out = _x274(plain, start, end, got, badge)
+    if value is not None or plain is facts:
+        return value, out
     got, badge = _decided(end, start, summed, source, facts, fiscal_period, margins)
     return _x274(facts, start, end, got, badge)
 

@@ -1835,3 +1835,13 @@ def test_x274_a_printed_quarter_line_short_of_exactly_the_quarters_fx_is_the_lin
     assert derived_vintage._x274(facts + quarter, start, end, None, 'cash_roll_tie_miss') == (D(12600), None)
     other = _col(start, end, 2, [(_INCL_R, 6200)])
     assert derived_vintage._x274(facts + other, start, end, None, 'cash_roll_tie_miss') == (None, 'cash_roll_tie_miss')
+
+
+def test_x274_statement_lines_only_rescue_a_held_cell_never_move_a_tied_one():
+    """A second roll from the statement's lines that matches an unbacked printed line must not hold a tied sum."""
+    y, end, o = date(2019, 1, 1), date(2019, 12, 31), date(2018, 12, 31)
+    facts = [_row(TOT['cfo'], y, end, 10), _row(TOT['cash_flow_investing'], y, end, 0), _row(TOT['cash_flow_financing'], y, end, 0),
+             (_INCL_R, y, end, D(17), 1, False, True, True, 1), _row(_AC, o, o, 5), _row(_AC, end, end, 15)]
+    stated = [_row(derived_vintage.STATEMENT_CASH, day, day, v) for day, v in ((o, 500), (end, 517))]
+    assert _x274_of(facts, y, end, 10) == (D(10), None)
+    assert _x274_of(facts + stated, y, end, 10) == (D(10), None)
