@@ -161,6 +161,7 @@ def shard_period(
     prefix: str = "",
     alias: dict[str, list[tuple[str, str, str]]] | None = None,
     exclude: dict[str, list[Window]] | None = None,
+    taken: set[str] | None = None,
 ) -> dict[str, int]:
     """One period: filter the seven tables to the targets' filings and append. alias: predecessor
     cik -> [(successor cik, from, to)]; exclude: cik -> [(from, to)] of its own wrong-entity filings."""
@@ -178,6 +179,12 @@ def shard_period(
         mine = owners_of(r, targets, alias, exclude)
         if not mine:
             continue
+        if (
+            taken is not None
+        ):  # an earlier folder gave this set's filing: a second copy doubles its rows
+            if r["adsh"] in taken:
+                continue
+            taken.add(r["adsh"])
         owners[r["adsh"]] = mine
         for c in mine:
             writer.add(c, "sub", sub_header, [period, *r.values()])
@@ -387,10 +394,13 @@ def run(
             prog["stopped_before"] = p
             break
         t0 = time.time()
-        stats = shard_period(p, set(targets), cache, writer, "", alias, exclude)
+        taken: set[str] = set()
+        stats = shard_period(p, set(targets), cache, writer, "", alias, exclude, taken)
         for pre in extra_prefixes:
             if p in extra[pre]:  # the extra registrants' filings for this set
-                more = shard_period(p, set(targets), cache, writer, pre, alias, exclude)
+                more = shard_period(
+                    p, set(targets), cache, writer, pre, alias, exclude, taken
+                )
                 tag = "predecessor" if pre == PREDECESSOR_PREFIX else pre.strip("/")
                 stats = {**stats, **{f"{tag}_{k}": v for k, v in more.items()}}
         prog["done"].append(p)

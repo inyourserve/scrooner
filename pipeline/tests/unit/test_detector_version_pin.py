@@ -50,6 +50,8 @@ VERDICT_SOURCES = (
 )
 
 PINNED_VERSION = "cell_proof_v21_2026-11-16"
+# 2026-12-27: re-pinned at the same floor; fsn_db.filing_currency calls convertible_currency, which is the old one-currency
+# rule that reporting_currency had before it became fail closed: the same filings are read in the same currency.
 # 2026-11-29: same floor; authority_skips sign_only (authority_copy_role v2: QCOM cf_inventory_change, DIS interest_expense); renamed_part_printed (rule component_sum_authority v3, resolver_beats_combined v5): an absent-part zero is vetoed when the column prints the line under a renamed component tag (IBM total_debt FY2019-21)
 # 2026-11-28: re-pinned at the same floor; common/authority.py reads face rows through the local FSN read cache (egress fix), same rows, no verdict change
 # 2026-11-22: re-pinned at the same floor; prove_component moved under rule component_parts (v2), no floor change
@@ -146,7 +148,8 @@ PINNED_VERSION = "cell_proof_v21_2026-11-16"
 # that branch's SEGMENT_AXES constant and segment_parts_tie call in _prove_cell; same floor, no rule version changed by the merge.
 # 2026-12-27 (X262): re-pinned at the same floor; prove.py gains the call site of the new rule member_filed_revenue and
 # the Shown.member_line field. Only revenue cells citing a member-filed value select it (legacy_version 0).
-PINNED_HASH = "ba035d9c27b717d579f1095a26e3a9cb1a58de84699c6e5eb971b71cafcebbf7"
+# 2026-12-27 (merge of main into X262): main's tree plus the member_filed_revenue call site; same floor, no rule version changed.
+PINNED_HASH = "bdf5332a4cbee7f3faaf3b20c255f4b45c59a36c20de6f11cd477f3ee5b22279"
 # rule id -> (rule version, fingerprint of its owner functions); only rules that own code are listed
 RULE_PINS = {
     "member_filed_revenue": (
