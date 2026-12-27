@@ -59,7 +59,21 @@ def _company(conn, cik: str, unit: str) -> int:
         "is_derived, is_authoritative) values (%s, %s, %s, %s, %s, %s, 1, false, true)",
         (cid, concept, unit_id, period, filing, raw),
     )
+    # the calculators' input read from that fact: what a ratio without source_fact_ids inherits its currency from
+    conn.execute(
+        "insert into analytics.canonical_fact (company_id, canonical_concept_id, period_id, value, source_fact_ids) "
+        "select %s, %s, %s, 1, array[id] from core.fact where company_id = %s",
+        (cid, _input_concept(conn), period, cid),
+    )
     return cid
+
+
+def _input_concept(conn) -> int:
+    return conn.execute(
+        "insert into analytics.canonical_concept (name, statement, combination_mode) "
+        "values ('x269_test', 'balance_sheet', 'sum') "
+        "on conflict (name) do update set name = excluded.name returning id"
+    ).fetchone()[0]
 
 
 def _build(conn):
@@ -126,6 +140,38 @@ def test_a_usd_reporters_value_from_a_cny_fact_is_held(isolated_database_url):
         for name in ("ebitda", "ev_ebitda"):
             assert got[name] == (None, usd_guard.FOREIGN_INPUT_REASON), name
         assert got["gross_margin"][0] == Decimal(7909000000)
+        conn.rollback()
+
+
+def test_mixed_and_unproven_holds_on_the_real_schema(isolated_database_url):
+    with psycopg.connect(isolated_database_url) as conn:
+        ids, cad, usd = _build(conn)
+        facts = [
+            conn.execute(
+                "select id from core.fact where company_id = %s", (cid,)
+            ).fetchone()[0]
+            for cid in (cad, usd)
+        ]
+        # the CAD company's inputs: one CAD fact and one USD fact
+        conn.execute(
+            "update analytics.canonical_fact set source_fact_ids = %s where company_id = %s",
+            (facts, cad),
+        )
+        # gross_margin: two currencies cited; ev_ebitda (CAD company) is non_usd_reporting, not unproven
+        conn.execute(
+            "update analytics.metric_value set source_fact_ids = %s where company_id = %s "
+            "and metric_definition_id = %s",
+            (facts, usd, ids["gross_margin"]),
+        )
+        # the mixed lineage makes this company's inputs two-currency, so its ratio without lineage is unproven
+        assert usd_guard.enforce(conn, usd) == 2
+        assert _values(conn, usd)["ev_ebitda"] == (None, usd_guard.UNPROVEN_INPUTS_REASON)
+        assert _values(conn, usd)["gross_margin"] == (None, usd_guard.MIXED_INPUTS_REASON)
+        assert usd_guard.enforce(conn, cad) == 3
+        got = _values(conn, cad)
+        assert got["gross_margin"] == (None, usd_guard.UNPROVEN_INPUTS_REASON)
+        for name in ("ebitda", "ev_ebitda"):
+            assert got[name] == (None, "non_usd_reporting"), name
         conn.rollback()
 
 
