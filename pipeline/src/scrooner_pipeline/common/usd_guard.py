@@ -328,6 +328,9 @@ _TRACE: dict[str, tuple[tuple[str, str], ...]] = {
     "buyback_yield": _at("q4", "share_buybacks"),
     "total_shareholder_yield": _at("q4", "share_buybacks", "dividends_paid"),
     "trailing_pe": _at("q4", "diluted_eps"),
+    "price_to_sales": _at("q4", "revenue"),
+    "dividend_yield": _at("q4", "dividends_per_share"),
+    "fcf_yield": _at("q4", *_FCF),
     "peg_ratio": _at("q8", "diluted_eps"),
     "cash_conversion_cycle": _at(
         "latest",
@@ -517,6 +520,22 @@ def _windows(
     return out
 
 
+def _newest_input(
+    metric: str, end: date, inputs: dict[str, list[_Input]]
+) -> date | None:
+    """The end of the newest input row of the metric up to `end`."""
+    return max(
+        (
+            r.end
+            for concept, _ in _inputs(metric)
+            for base in concept.split("|")
+            for r in inputs.get(base, ())
+            if r.end <= end + _END_SLACK
+        ),
+        default=None,
+    )
+
+
 def _face_scope(conn: Any, ids: list[int]) -> dict[int, list[tuple[date, bool, int]]]:
     """company_id -> (period end, breaks the proof, facts) of its monetary facts in another currency: it breaks the proof on
     a face statement or in a filing with no structure to tell."""
@@ -652,7 +671,13 @@ def _batch_holds(
         cid, metric, end, label = values[value_id]
         broke = cid in non_usd
         if not broke:
+            if label == "TTM" and not ends:
+                # dated as of its run: the inputs are the newest filed up to it, a year of them
+                if newest := _newest_input(metric, end, inputs.get(cid, {})):
+                    ends |= {newest, newest - timedelta(days=366)}
             windows = _windows(metric, end, label, ends)
+            if label == "TTM" and ends:
+                windows.append((min(ends) - _END_SLACK, end + _END_SLACK))
             for fact_end, breaks, n in foreign.get(cid, ()):
                 if any(lo <= fact_end <= hi for lo, hi in windows):
                     if breaks:
