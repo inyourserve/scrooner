@@ -1,7 +1,6 @@
 # Module-level rebindings that existed when check_dup_module_names.py landed (2026-12-27): path name count.
 # Do not add lines. Remove a line when its file is fixed.
-# total_debt.py BORROWING_WORD_LB (lines 48 and 327, the first pattern is dead code) is a real defect, left for the
-# X270 builder who owns the file. The rest are flat scripts reusing a variable name.
+# The rest are flat scripts reusing a variable name.
 data-team/tags/exam/tools/build_era_notes.py d 1
 data-team/tags/exam/tools/exam_score.py g_ 1
 data-team/tags/exam/tools/exam_score.py rows_ 1
@@ -52,7 +51,6 @@ data-team/tags/line_map/tools/td_cells.py own 1
 data-team/tags/line_map/tools/td_cells.py rs 1
 data-team/tags/line_map/tools/td_cells.py tk 1
 data-team/tags/line_map/tools/td_cells.py w 1
-data-team/tags/line_map/tools/total_debt.py BORROWING_WORD_LB 1
 data-team/tags/line_map/tools/total_debt_fixes.py w 1
 pipeline/scripts/as_filed_pilot/compare.py k 1
 pipeline/scripts/as_filed_pilot/headline.py kind 1

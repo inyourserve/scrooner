@@ -134,6 +134,7 @@ HOLDS = [
     ("overdraft_type_unknown", gr.OVERDRAFT_UNKNOWN),
     ("debt_segment_split_untied: Debt payable within one year", gr.SEGMENT_SPLIT_UNTIED),
     ("face_caption_not_read", gr.FACE_CAPTION_UNREAD),
+    ("face_caption_unclear: Sundry", gr.FACE_CAPTION_UNCLEAR),
 ]
 
 

@@ -32,7 +32,8 @@ def test_x160_operating_lease_lines_with_debt_tags_are_not_debt():
 def test_x160_a_finance_lease_fact_keeps_the_lease_line():
     vals = [dict(cik='79', a='0001654954-23-003055', p='2022-12-31', vals='FinanceLeaseLiabilityNoncurrent|0|2022-12-31|10')]
     own = _own(total_debt.run([_f(BKTI)], vals, {}))
-    assert D(own['value']) >= D(6460 + 485 + 1785)
+    # X270: the two lines are claimed, but 'lease liability' does not say whether it is a borrowing: held, never dropped or added
+    assert own['value'] == '' and own['flags'] == 'face_caption_unclear: Short-term lease liability | Long-term lease liability'
 
 
 def test_x160_a_finance_labelled_line_is_debt():
