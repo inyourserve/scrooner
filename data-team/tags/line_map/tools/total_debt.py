@@ -1766,6 +1766,11 @@ AT_FAIR_VALUE = re.compile(r'(?i),? at (estimated )?fair value')
 NOT_UNCLAIMED_PRINT = re.compile(r'(?i)customer|deposit|royalt|operating|supplier|client|securities|repurchase|overdraft|participations? sold')   # overdrafts have their own rule; ARI participations sold are not counted
 
 
+# Dhairya 2026-12-27: crypto asset borrowings are an obligation to return the asset in kind at fair value, the family of
+# securities borrowed and repos (D05): out, with no hold. A dollar loan settled in cash is printed as a loan and is not this.
+IN_KIND_PRINT = re.compile(r'(?i)\b(crypto|digital)([- ]assets?)? borrowings?\b|\b(crypto|digital) assets? borrowed\b')
+
+
 NOTE_NUMBER = re.compile(r'(?i)\bnotes? \d+\b')   # 'Asset retirement obligation  Note 8' is not a note payable
 
 
@@ -1793,7 +1798,7 @@ def unclaimed_borrowing_captions(left_lines, value_of, accession):
             continue
         caption = ' '.join(PARENS.sub(' ', NOTE_NUMBER.sub(' ', NOTE_REF_LB.sub(' ', row['printed_caption']))).split()).strip(' :,*')
         if (printed_borrowing(caption, row.get('header') or '') and not printed_other(caption) and not INTERBANK_CAPTION.match(caption)
-                and not NOT_BORROWING_LB.search(caption) and not NOT_UNCLAIMED_PRINT.search(caption)):
+                and not NOT_BORROWING_LB.search(caption) and not NOT_UNCLAIMED_PRINT.search(caption) and not IN_KIND_PRINT.search(caption)):
             out.append((l, row['printed_caption'], row.get('header') or ''))
     return out
 
@@ -1803,8 +1808,8 @@ def unclaimed_borrowing_captions(left_lines, value_of, accession):
 CLAIM_PRINT = re.compile(r'(?i)\b(notes?|bonds?|debentures?|borrowings?|borrowed (funds|money)|loans?|debt|commercial paper|mortgages?|'
                          r'credit (facilit\w+|agreements?)|lines? of credit|revolv\w+|financing facilit\w+|fhlb\w*|federal home loan|'
                          r'financing( arrangement)? obligations?|(finance|capital(ized)?) leases?)\b')
-# claimed lines a reader of the total must see named: a failed-sale / co-venture financing, and borrowings owed in crypto assets
-LINE_BADGED = re.compile(r'(?i)financing( arrangement)? obligations?|crypto')
+# claimed lines a reader of the total must see named: a failed-sale / co-venture financing
+LINE_BADGED = re.compile(r'(?i)financing( arrangement)? obligations?')
 LEASE_PRINT = re.compile(r'(?i)\b(finance|capital(ized)?) leases?\b')
 SURPLUS_NOTE = re.compile(r'(?i)surplus ?(notes?|debentures?)')
 CONSOLIDATED_HEADER = re.compile(r'(?i)consolidated (investment|variable interest) entit')

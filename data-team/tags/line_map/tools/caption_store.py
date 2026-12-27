@@ -62,11 +62,17 @@ def require(path=READ, manifest=MANIFEST, download=None):
         return False
     if os.path.exists(path):
         verify(path, m)
+        _log(path, m, 'local copy')
         return False
     if download is None and not (os.environ.get('SUPABASE_URL') and os.environ.get('SUPABASE_SERVICE_ROLE_KEY')):
         raise CaptionMismatch(f'{path} is missing and the manifest names {m["bucket"]}/{m["object"]}; set the Storage credentials or run caption_store.py fetch')
     fetch(path, manifest, download or _download)
+    _log(path, m, 'downloaded')
     return True
+
+
+def _log(path, m, how):
+    print(f"captions {how}: {m['bucket']}/{m['object']} sha256 {_sha256(path)} matches the manifest ({m['rows']} rows)", file=sys.stderr)
 
 
 def _request(m, data=None, headers=None):

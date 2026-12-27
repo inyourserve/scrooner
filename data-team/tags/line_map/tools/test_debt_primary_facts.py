@@ -968,3 +968,27 @@ def test_a_figure_that_adds_the_other_lines_is_not_claimed_and_noted_leases_are_
     assert total_debt.claim_borrowing_lines([(dict(tag='X', ln=3), 'Notes payable', '')], lambda l: D(7), nodes) == ([], ['Notes payable'])
     noted = [('FinanceLeaseLiability', D(2), 'NOTE', '')]
     assert total_debt.claim_borrowing_lines([(dict(tag='X', ln=3), 'Finance leases', '')], lambda l: D(1), noted) == ([], [])
+
+
+# Dhairya 2026-12-27: crypto asset borrowings are returned in kind (COIN's note: "not accounted for as a debt instrument"), so the
+# face line "Crypto asset borrowings" is out of total_debt with no hold. FILING-CHECKED for FY2020-FY2024.
+COIN = json.load(open(os.path.join(HERE, 'fixture_debt_in_kind.json')))
+
+
+@pytest.mark.parametrize(('name', 'end', 'total'), [
+    ('COIN21', '2020-12-31', '0'), ('COIN21', '2021-12-31', '3384795000'), ('COIN22', '2022-12-31', '3393448000'),
+    ('COIN23', '2023-12-31', '2979957000'), ('COIN24', '2024-12-31', '4234081000'),
+])
+def test_crypto_borrowed_in_kind_is_not_debt_and_holds_nothing(monkeypatch, name, end, total):
+    monkeypatch.setitem(FX, name, COIN[name])
+    r = _read(monkeypatch, name)[end]
+    assert r['value'] and D(r['value']) == D(total), (r['value'], r['flags'], r['parts'])
+    assert 'crypto' not in (r['parts'] + r['flags']).lower(), (r['parts'], r['flags'])
+
+
+@pytest.mark.parametrize(('caption', 'found'), [('Crypto asset borrowings', False), ('Digital asset borrowings', False), ('Bitcoin-backed loan', True)])
+def test_only_borrowing_in_kind_is_left_out(monkeypatch, caption, found):
+    monkeypatch.setitem(total_debt.PRINTED_CAPTION, ('a', 'T'), [dict(printed_caption=caption, header='', row='0:0', face_row=f'{caption} | 5', machine=True)])
+    line = dict(tag='T', lb=caption, prole='terseLabel', ln=1)
+    assert bool(total_debt.unclaimed_borrowing_captions([line], lambda l: D(5), 'a')) is found
+
