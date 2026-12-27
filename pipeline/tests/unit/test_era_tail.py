@@ -155,6 +155,8 @@ def test_a_row_before_the_data_window_is_not_a_loss():
     assert_replace_keeps("w", 9, {"a"}, set(), set(), end)
     with pytest.raises(ReplaceWouldDropCells):
         assert_replace_keeps("w", 9, {"b"}, set(), set(), end)
+    with pytest.raises(ReplaceWouldDropCells):  # floor=None: no key is excused by date
+        assert_replace_keeps("w", 9, {"a"}, set(), set(), end, floor=None)
 
 
 @pytest.mark.parametrize(

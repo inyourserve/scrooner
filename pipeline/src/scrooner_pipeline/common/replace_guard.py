@@ -37,16 +37,19 @@ def assert_replace_keeps(
     value_keys: Collection[Hashable],
     hold_keys: Collection[Hashable],
     period_end: Callable[[Hashable], object],
+    *,
+    floor: date | None = DATA_WINDOW_START,
 ) -> None:
-    """old_keys: what the write deletes. value_keys: what it writes back. hold_keys: what it leaves blank WITH a
+    """THE shared no-delete assertion (deleted - rebuilt = 0); import it, never copy it. A writer of anything other
+    than served cells (a loader of filings, for one) passes value_keys = what it writes back, hold_keys = () and
+    floor=None, so no key is excused by its date.
+
+    old_keys: what the write deletes. value_keys: what it writes back. hold_keys: what it leaves blank WITH a
     reason row at the cell's own grain (the caller decides which reasons are holds). period_end(key) is used to
-    report and to ignore rows that end before DATA_WINDOW_START (deleting those is not a loss)."""
-    floor = DATA_WINDOW_START.isoformat()  # ISO text: a date or its string compares
-    lost = {
-        key
-        for key in set(old_keys) - set(value_keys) - set(hold_keys)
-        if str(period_end(key)) >= floor
-    }
+    report and to ignore rows that end before `floor` (deleting those is not a loss)."""
+    lost = set(old_keys) - set(value_keys) - set(hold_keys)
+    if floor is not None:  # ISO text: a date or its string compares
+        lost = {key for key in lost if str(period_end(key)) >= floor.isoformat()}
     if not lost:
         return
     by_end: dict[str, int] = {}
